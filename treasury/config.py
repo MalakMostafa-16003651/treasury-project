@@ -1,9 +1,8 @@
 """Shared, non-secret project configuration."""
 from pathlib import Path
 
-# TODO: Replace this with the numeric student IDs of the whole group,
-# sorted from smallest to largest and joined with hyphens.
-GROUP = "5-12-23"
+# Kenzy Mohamed, Lama El Gendy, Malak Mostafa; IDs sorted numerically.
+GROUP = "16001313-16002622-16003651"
 
 HOST = "127.0.0.1"
 SERVER_PORT = 5050
