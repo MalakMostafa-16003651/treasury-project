@@ -1,4 +1,4 @@
-"""Length-prefixed JSON framing: 4-byte big-endian length + JSON bytes."""
+"""Four-byte lengths around raw payloads, with JSON wrappers for the handshake."""
 import json
 import socket
 import struct
@@ -23,14 +23,17 @@ def recv_exact(sock: socket.socket, count: int) -> bytes:
     return bytes(chunks)
 
 
-def send_json(sock: socket.socket, value: Any) -> None:
-    payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
-    if len(payload) > MAX_FRAME_BYTES:
-        raise ProtocolError(f"Frame too large: {len(payload)} bytes")
+def send_frame(sock: socket.socket, payload: bytes) -> None:
+    """Send one payload; encrypted frames must keep their original bytes."""
+    if not isinstance(payload, bytes):
+        raise TypeError("Frame payload must be bytes")
+    if not 0 < len(payload) <= MAX_FRAME_BYTES:
+        raise ProtocolError(f"Invalid frame length: {len(payload)}")
     sock.sendall(struct.pack(">I", len(payload)) + payload)
 
 
-def recv_json(sock: socket.socket) -> Any:
+def recv_frame(sock: socket.socket) -> bytes | None:
+    """Return None only when the peer closes before the next frame starts."""
     header = recv_exact(sock, 4)
     if not header:
         return None
@@ -40,6 +43,18 @@ def recv_json(sock: socket.socket) -> Any:
     payload = recv_exact(sock, length)
     if not payload:
         raise ProtocolError("Connection closed before frame payload")
+    return payload
+
+
+def send_json(sock: socket.socket, value: Any) -> None:
+    payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    send_frame(sock, payload)
+
+
+def recv_json(sock: socket.socket) -> Any:
+    payload = recv_frame(sock)
+    if payload is None:
+        return None
     try:
         return json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
