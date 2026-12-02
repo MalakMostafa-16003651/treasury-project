@@ -1,6 +1,5 @@
-import tempfile
+import secrets
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,7 +12,48 @@ from treasury.login import (
     register_login_secret,
     start_auth,
 )
-from treasury.requests import ServerState
+
+# This is a test double for Kenzy's ServerState (treasury/requests.py), not
+# her implementation: it exists so login.py's handlers can be tested against
+# the agreed interface (get_registration/register/last_sequence/
+# issue_login_nonce/consume_nonce) without depending on, or asserting
+# anything about, requests.py itself. Compare test_channel_handshake.py,
+# which does the same for the identity helpers.
+
+
+class FakeServerState:
+    def __init__(self):
+        self._members = {}
+        self._issued = set()
+        self._used = set()
+
+    def get_registration(self, name):
+        return self._members.get(name)
+
+    def register(self, name, X_M):
+        existing = self._members.get(name)
+        if existing is not None:
+            if existing != X_M:
+                raise ValueError(f"{name} is already registered with a different X_M")
+            return
+        self._members[name] = X_M
+
+    def last_sequence(self, name):
+        return 0
+
+    def issue_login_nonce(self):
+        while True:
+            N = secrets.randbelow(1 << 128)
+            if N not in self._issued:
+                self._issued.add(N)
+                return N
+
+    def consume_nonce(self, N):
+        if N not in self._issued:
+            raise ValueError("Login nonce was never issued by this server")
+        if N in self._used:
+            raise ValueError("Login nonce has already been consumed")
+        self._used.add(N)
 
 
 def fake_session(name="M1", logged_in=False, pending_login=None):
@@ -31,9 +71,7 @@ def fake_session(name="M1", logged_in=False, pending_login=None):
 
 class AuthHandlerTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.state = ServerState(Path(self._tmp.name) / "state.json")
+        self.state = FakeServerState()
         self.send_patch = patch("treasury.channel.send_message")
         self.send = self.send_patch.start()
         self.addCleanup(self.send_patch.stop)
