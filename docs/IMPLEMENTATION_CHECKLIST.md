@@ -15,7 +15,8 @@
 - [ ] Login-secret registration and interactive proof-of-knowledge login.
 - [ ] Signed requests with strictly increasing sequence numbers.
 - [ ] Mandatory A1: implement `--weak unsigned-handshake`; demonstrate the MITM proxy and secure rejection.
-- [ ] Optional: choose from A2, A3, A4. Non-interactive login is only needed for A4.
+- [ ] Both interactive and non-interactive login are required, regardless of bonus choice.
+- [ ] Optional: the team plans select A6 in M2; do not add other bonus attacks by default.
 
 ## Milestone 2 — treasury key
 - [ ] General Shamir sharing for configurable `t` and `n`.
