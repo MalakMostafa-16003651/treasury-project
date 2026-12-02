@@ -1,95 +1,112 @@
-# Treasury Project — Student Starter
+# Treasury project
 
-This is the common starting point for the Treasury Project. It provides a runnable TCP server/client baseline, length-prefixed JSON messaging, configuration, logging, command-line parsing, and shared serialization/hash helpers.
+M1 now has owner key setup, founder-signed certificates, a signed encrypted
+channel and both login methods. Signed requests, the ledger and A1 are still
+waiting for Kenzy's implementation. This is not a completed M1 submission.
 
-It deliberately does **not** implement the assessed cryptographic protocols. Complete the `TODO` sections in the milestone modules and keep private values in the owning program's files.
+GROUP: `16001313-16002622-16003651`
 
-## Requirements
+## Install
 
-- Python 3.10+
-- `cryptography`
-- `ecdsa` (needed only if you implement optional attack A2)
-- Wireshark for the required captures
+Use Python 3.10+ (the team tests with Python 3.12). In PowerShell, from the repo root:
 
-Install:
-
-```bash
+```powershell
 python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
-python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## Before running
 
-1. Set `GROUP` in `config.py` to all group members' student IDs, sorted numerically and joined with `-`.
-2. Agree on the same `GROUP` value across every machine/program.
-3. Read `docs/IMPLEMENTATION_CHECKLIST.md` and the project Overview/Milestones supplied by the instructor.
+Use the virtual environment interpreter for the commands below too. On
+macOS/Linux its path is `.venv/bin/python`.
 
-## Run the baseline connection
+## First-time identity setup
 
-Terminal 1:
+Each command creates only that role's private key and exports its public key.
+Existing identities are never silently overwritten.
 
-```bash
-python -m treasury.server --name server
+```powershell
+.\.venv\Scripts\python.exe -m treasury.founder --init-key
+.\.venv\Scripts\python.exe -m treasury.server --init-key
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --init-key
+.\.venv\Scripts\python.exe -m treasury.member --name M2 --init-key
+.\.venv\Scripts\python.exe -m treasury.founder --issue-cert server
+.\.venv\Scripts\python.exe -m treasury.founder --issue-cert M1
+.\.venv\Scripts\python.exe -m treasury.founder --issue-cert M2
 ```
 
-Terminal 2:
 
-```bash
-python -m treasury.member --name M1
+Repeat the member setup and certificate issuance for M3-M5 when needed.
+Founder reads public requests, never another role's private key.
+Certificates default to expiry 2026-12-31; founder accepts `--expires YYYY-MM-DD`.
+
+## Check secure login
+
+In terminal 1:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --auth-only
 ```
 
-The member sends a baseline `hello` message and the server logs and acknowledges it. This is **only a transport smoke test**; it is not the secure channel, certificate validation, login, or signed-request protocol required by Milestone 1.
 
-Stop either program with Ctrl+C.
+In terminal 2:
 
-## Project layout
-
-```text
-treasury/
-  config.py          Shared project parameters
-  encoding.py        Canonical JSON and project hash H
-  logging_utils.py   Consistent console + per-program file logs
-  framing.py         4-byte big-endian length-prefixed JSON over TCP
-  network.py         Small reusable TCP server/client helpers
-  certificates.py    Certificate data model and TODOs
-  channel.py         Milestone 1 ECDH/handshake/AES-GCM TODOs
-  login.py           Milestone 1 proof-of-knowledge login TODOs
-  requests.py        Milestone 1 signed request/replay protection TODOs
-  sharing.py         Milestone 2 Shamir sharing/commitment TODOs
-  opening.py         Milestone 2 verifiable decryption TODOs
-  voting.py          Milestone 3 encrypted ballot TODOs
-  server.py          Runnable baseline server
-  member.py          Runnable baseline member
-  founder.py         Founder setup entry point (TODO)
-  mallory.py         Attack harness entry point (TODO)
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login interactive --login-only
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login noninteractive --login-only
+.\.venv\Scripts\python.exe -m treasury.member --name M2 --login interactive --login-only
+.\.venv\Scripts\python.exe -m treasury.member --name M2 --login noninteractive --login-only
 ```
 
-## Important rules
 
-- Use `secrets`, never `random`, for cryptographic randomness.
-- Never log private keys, login secrets, Shamir shares, or plaintext vault keys.
-- Keep each program's private values in its own data directory. Do not read another program's private files.
-- Use `--weak <name>` only when demonstrating the corresponding deliberately weakened implementation. With no `--weak` option, run the secure implementation.
-- The default listener is `127.0.0.1:5050`. Mallory's proxy should listen on port `6000` when you implement A1.
-- The transport smoke test sends JSON in cleartext. Do not mistake it for the encrypted channel required by Milestone 1.
-- Add tests as you implement each protocol. Do not rely only on a successful demo run.
+Expect a signed handshake, registration on the first run, proof verification
+and `login <name> OK`. Stop the server with Ctrl+C. Restart it and repeat;
+registration and consumed nonces survive. A registered member must retain its
+own login secret. Missing/corrupt identity or login files produce an error.
 
-## Weakness names reserved by the specification
+`--auth-only` is an explicit login demo. It uses
+`runtime/data/server/auth_only.json` and rejects spending requests with
+`requests_unavailable`. It does not implement a ledger or spending approval.
+One server process owns this file.
 
-| Attack | CLI weakness name | Status |
-|---|---|---|
-| A1 unsigned handshake | `unsigned-handshake` | Mandatory |
-| A2 reused signing nonce | `fixed-nonce` | Optional bonus |
-| A3 short login challenge | `short-challenge` | Optional bonus |
-| A4 replayed non-interactive login | `no-nonce` | Optional bonus |
-| A5 missing decryption proof | `no-proof` | Mandatory |
-| A6 missing share check | `no-share-check` | Optional bonus |
-| A7 unsigned ballots | `unsigned-ballots` | Optional bonus |
+Normal server mode will load Kenzy's `requests.ServerState` and
+`handle_request_message` from `runtime/data/server/state.json` once integrated.
+Until then it exits with a clear dependency message. The two stores are
+separate; a later full server registers the member's existing public login
+value again. Member requests default to spend 50 for pizza and support
+`--op`, `--amount`, `--reason` and explicit test sequence `--seq`.
+Without the request signer, use `--login-only`.
 
-## Tests
+## Transport modes
 
-```bash
-python -m unittest discover -s tests -v
-```
+Secure mode is the default. The following deliberate weaknesses are explicit
+options on both endpoints:
+
+- `--weak unsigned-handshake`: certificates are checked and traffic is
+  encrypted, but handshake signatures are omitted. This supplies the A1 hook;
+  Mallory's proxy demonstration is still pending.
+- `--weak no-encryption`: the handshake remains signed, then application
+  frames are plaintext for the required capture.
+
+For a selected mode, add the same option to server and member commands.
+`--expect-member M1` pins the server to M1 for wrong-name rejection tests.
+`--host` and `--port` override localhost:5050; Mallory uses port 6000.
+
+The original cleartext hello is available only with explicit `--baseline`
+on server and member. It does not perform the secure handshake or login.
+
+## Files and evidence
+
+Private role files stay under `runtime/data/<role>/`; public trust,
+key requests and certificates are under `runtime/public/`. Logs are
+`runtime/logs/<name>.log`. Git ignores runtime data and private files.
+Never commit signing keys, login secrets, shares or virtual environments.
+
+Use `secrets` for secret random values. Keep `GROUP` consistent in
+certificates, transcripts, hashes and key derivation. Request identity must
+come from the verified Session, never an application claim.
+
+Wireshark captures use loopback with
+`tcp.port == 5050 || tcp.port == 6000`. On Windows, install Npcap's
+loopback support. The attack demos, captures and final design sheet remain
+submission work. Review any capture/log evidence before publishing it.
