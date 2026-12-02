@@ -11,6 +11,7 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 SOCKET_TIMEOUT_SECONDS = 10
 LOG_DIR = Path("runtime") / "logs"
 DATA_DIR = Path("runtime") / "data"
+PUBLIC_DIR = Path("runtime") / "public"
 
 # Project parameters. Keep these configurable; do not hard-code t=3 or n=5
 # inside protocol algorithms.
