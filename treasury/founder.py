@@ -43,15 +43,21 @@ def init_key(log) -> None:
     Key initialization must not silently replace an existing identity.
     """
     key_path = _founder_key_path()
-    if key_path.exists():
-        raise SystemExit(
-            f"Founder identity already exists at {key_path}; refusing to overwrite it")
+    trust_path = _founder_trust_path()
+    for identity_path in (key_path, trust_path):
+        if identity_path.exists():
+            raise SystemExit(
+                f"Founder identity already exists at {identity_path}; refusing to overwrite it")
     private_key, public_key = crypto_utils.generate_p256_keypair()
     key_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.write_text(crypto_utils.private_key_to_pem(private_key), encoding="ascii")
-    trust_path = _founder_trust_path()
     trust_path.parent.mkdir(parents=True, exist_ok=True)
-    trust_path.write_text(crypto_utils.public_key_to_pem(public_key), encoding="ascii")
+    try:
+        with key_path.open("x", encoding="ascii") as key_file:
+            key_file.write(crypto_utils.private_key_to_pem(private_key))
+        with trust_path.open("x", encoding="ascii") as trust_file:
+            trust_file.write(crypto_utils.public_key_to_pem(public_key))
+    except FileExistsError as exc:
+        raise SystemExit("Founder identity appeared during initialization; refusing to overwrite it") from exc
     log.info("founder key created: private key %s, public trust key published to %s",
              key_path, trust_path)
 

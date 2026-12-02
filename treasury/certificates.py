@@ -2,6 +2,7 @@
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timezone
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from . import crypto_utils
@@ -29,7 +30,8 @@ def _parse_expiry(expires: object) -> date | None:
     if not isinstance(expires, str):
         return None
     try:
-        return date.fromisoformat(expires)
+        parsed = date.fromisoformat(expires)
+        return parsed if parsed.isoformat() == expires else None
     except ValueError:
         return None
 
@@ -43,7 +45,10 @@ def create_certificate(founder_private_key, name: str, public_key_pem: str,
         raise ValueError("Certificate public_key must be a PEM string")
     if _parse_expiry(expires) is None:
         raise ValueError("Certificate expires must be an ISO date string (YYYY-MM-DD)")
-    public_key = crypto_utils.load_public_key(public_key_pem)
+    try:
+        public_key = crypto_utils.load_public_key(public_key_pem)
+    except UnsupportedAlgorithm as exc:
+        raise ValueError("Certificate public_key must be a supported P-256 key") from exc
     if not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(
             public_key.curve, ec.SECP256R1):
         raise ValueError("Certificate public_key must be a P-256 key")
@@ -70,7 +75,7 @@ def verify_certificate(certificate: dict, founder_public_key, expected_name: str
         return False
     try:
         public_key = crypto_utils.load_public_key(public_key_pem)
-    except (ValueError, TypeError):
+    except (UnsupportedAlgorithm, ValueError, TypeError):
         return False
     if not isinstance(public_key, ec.EllipticCurvePublicKey) or not isinstance(
             public_key.curve, ec.SECP256R1):

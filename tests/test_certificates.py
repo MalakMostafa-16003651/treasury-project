@@ -1,14 +1,18 @@
+import base64
 import json
 import unittest
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
+
+from cryptography.hazmat.primitives import serialization
 
 from treasury import crypto_utils
 from treasury.certificates import create_certificate, verify_certificate
 from treasury.config import GROUP
 
-TOMORROW = (date.today() + timedelta(days=1)).isoformat()
-YESTERDAY = (date.today() - timedelta(days=1)).isoformat()
-TODAY = date.today().isoformat()
+_UTC_TODAY = datetime.now(timezone.utc).date()
+TOMORROW = (_UTC_TODAY + timedelta(days=1)).isoformat()
+YESTERDAY = (_UTC_TODAY - timedelta(days=1)).isoformat()
+TODAY = _UTC_TODAY.isoformat()
 
 
 class CertificateTests(unittest.TestCase):
@@ -80,8 +84,38 @@ class CertificateTests(unittest.TestCase):
             create_certificate(self.founder_private, "M1", "not a pem", TOMORROW)
 
     def test_rejects_malformed_expiry_at_creation(self):
+        for expires in ("31/12/2026", "20261231", "2026-W53-4", "2026-02-30"):
+            with self.subTest(expires=expires):
+                with self.assertRaises(ValueError):
+                    create_certificate(self.founder_private, "M1", self.member_pem, expires)
+
+    def test_rejects_signed_compact_expiry(self):
+        certificate = create_certificate(
+            self.founder_private, "M1", self.member_pem, TOMORROW).to_dict()
+        certificate["expires"] = TOMORROW.replace("-", "")
+        certificate["sig"] = crypto_utils.sign_json(
+            self.founder_private, {k: v for k, v in certificate.items() if k != "sig"})
+        self.assertFalse(verify_certificate(certificate, self.founder_public, "M1"))
+
+    def _unsupported_curve_pem(self):
+        der = self.member_public.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        # Change the named-curve OID from P-256 (1.2.840.10045.3.1.7) to .8.
+        p256_oid = bytes.fromhex("06082a8648ce3d030107")
+        self.assertEqual(der.count(p256_oid), 1)
+        der = der.replace(p256_oid, bytes.fromhex("06082a8648ce3d030108"))
+        return ("-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(der).decode("ascii")
+                + "\n-----END PUBLIC KEY-----\n")
+
+    def test_rejects_unsupported_curve_without_a_valid_founder_signature(self):
+        certificate = {"group": GROUP, "name": "M1", "expires": TOMORROW,
+                       "public_key": self._unsupported_curve_pem(), "sig": "00"}
+        self.assertFalse(verify_certificate(certificate, self.founder_public, "M1"))
+
+    def test_creation_rejects_unsupported_curve_as_an_invalid_key_request(self):
         with self.assertRaises(ValueError):
-            create_certificate(self.founder_private, "M1", self.member_pem, "31/12/2026")
+            create_certificate(
+                self.founder_private, "M1", self._unsupported_curve_pem(), TOMORROW)
 
 
 if __name__ == "__main__":

@@ -96,9 +96,6 @@ def verify_noninteractive_login(name: str, R: int, z: int, X_M: int, N: int,
 
 # --- Server-side wiring: auth_status, registration and login over a Session ---
 
-_LOGIN_MODES = {"interactive", "noninteractive"}
-
-
 def _decode_hex_int(value: object) -> int | None:
     """Minimal lowercase hex, no 0x/padding; zero is exactly "0". None if malformed."""
     if not isinstance(value, str) or not value or not _HEX_RE.fullmatch(value):
@@ -108,10 +105,35 @@ def _decode_hex_int(value: object) -> int | None:
     return int(value, 16)
 
 
+def _log_auth(session, message: str, *args) -> None:
+    """Record public protocol values when the real Session provides a logger."""
+    logger = getattr(session, "_logger", None)
+    if logger is not None:
+        logger.info(message, *args)
+
+
+def _prefix(value: int) -> str:
+    return format(value, "x")[:8]
+
+
+def _log_proof(session, mode: str, R: int, e: int, z: int,
+               accepted: bool, N: int | None = None) -> None:
+    nonce = "" if N is None else f" N={_prefix(N)}"
+    _log_auth(session,
+              "login %s %s: R=%s e=%s z=%s%s; g^z = R*X^e: %s; decision=%s",
+              session.member_name, mode, _prefix(R), _prefix(e), _prefix(z), nonce,
+              "OK" if accepted else "FAILED", "accepted" if accepted else "rejected")
+
+
+def _send_error(session, code: str) -> None:
+    _log_auth(session, "auth %s: rejected (%s)", session.member_name, code)
+    channel.send_message(session, {"type": "error", "code": code})
+
+
 def _reject_and_close(session, code: str) -> None:
     """Registration-replacement and failed-login-proof errors close the connection."""
     try:
-        channel.send_message(session, {"type": "error", "code": code})
+        _send_error(session, code)
     finally:
         session.close()
 
@@ -119,50 +141,55 @@ def _reject_and_close(session, code: str) -> None:
 def start_auth(session, state) -> None:
     """Send auth_status right after a successful handshake."""
     registered = state.get_registration(session.member_name) is not None
+    _log_auth(session, "auth %s: registered=%s", session.member_name, registered)
     channel.send_message(session, {"type": "auth_status", "registered": registered})
 
 
 def _handle_register(session, message: dict, state) -> None:
     name = session.member_name
     if session.pending_login is not None or set(message) != {"type", "X_M"}:
-        channel.send_message(session, {"type": "error", "code": "unexpected_message"})
+        _send_error(session, "unexpected_message")
         return
     X_M = _decode_hex_int(message.get("X_M"))
     if X_M is None or not valid_group_element(X_M):
-        channel.send_message(session, {"type": "error", "code": "bad_request"})
+        _send_error(session, "bad_request")
         return
     try:
         state.register(name, X_M)
     except ValueError:
         _reject_and_close(session, "already_registered")
         return
+    _log_auth(session, "registration %s: X_M=%s accepted", name, _prefix(X_M))
     channel.send_message(session, {"type": "register_result", "ok": True})
 
 
 def _handle_login_start(session, message: dict, state) -> None:
     name = session.member_name
     if session.pending_login is not None:
-        channel.send_message(session, {"type": "error", "code": "unexpected_message"})
+        _send_error(session, "unexpected_message")
         return
     if state.get_registration(name) is None:
-        channel.send_message(session, {"type": "error", "code": "not_registered"})
+        _send_error(session, "not_registered")
         return
     mode = message.get("mode")
     if mode == "interactive" and set(message) == {"type", "mode", "R"}:
         R = _decode_hex_int(message.get("R"))
         if R is None or not valid_group_element(R):
-            channel.send_message(session, {"type": "error", "code": "bad_request"})
+            _send_error(session, "bad_request")
             return
         e = secrets.randbelow(_CHALLENGE_LIMIT)
         session.pending_login = {"mode": "interactive", "R": R, "e": e}
+        _log_auth(session, "login %s interactive: R=%s e=%s challenge issued",
+                  name, _prefix(R), _prefix(e))
         channel.send_message(session, {"type": "login_challenge", "e": format(e, "x")})
         return
     if mode == "noninteractive" and set(message) == {"type", "mode"}:
         N = state.issue_login_nonce()
         session.pending_login = {"mode": "noninteractive", "N": N}
+        _log_auth(session, "login %s noninteractive: N=%s nonce issued", name, _prefix(N))
         channel.send_message(session, {"type": "login_nonce", "N": format(N, "x")})
         return
-    channel.send_message(session, {"type": "error", "code": "bad_request"})
+    _send_error(session, "bad_request")
 
 
 def _handle_login_response(session, message: dict, state) -> None:
@@ -172,40 +199,50 @@ def _handle_login_response(session, message: dict, state) -> None:
     # (or one with no pending login at all) finds nothing to answer.
     session.pending_login = None
     if pending is None:
-        channel.send_message(session, {"type": "error", "code": "unexpected_message"})
+        _send_error(session, "unexpected_message")
         return
+    if pending["mode"] == "noninteractive":
+        # Reserve-to-consumed is the ServerState's atomic operation. Do it
+        # before parsing or verifying the first response, including bad proofs.
+        N = pending["N"]
+        try:
+            state.consume_nonce(N)
+        except ValueError:
+            _reject_and_close(session, "invalid_login")
+            return
+        _log_auth(session, "login %s noninteractive: N=%s nonce consumed", name, _prefix(N))
     X_M = state.get_registration(name)
     if X_M is None:
-        channel.send_message(session, {"type": "error", "code": "not_registered"})
+        _reject_and_close(session, "not_registered")
         return
 
     if pending["mode"] == "interactive":
         if set(message) != {"type", "z"}:
-            channel.send_message(session, {"type": "error", "code": "bad_request"})
+            _reject_and_close(session, "bad_request")
             return
         z = _decode_hex_int(message.get("z"))
         if z is None:
-            channel.send_message(session, {"type": "error", "code": "bad_request"})
+            _reject_and_close(session, "bad_request")
             return
-        if not verify_interactive_login(pending["R"], z, pending["e"], X_M, P, Q, G):
+        accepted = verify_interactive_login(pending["R"], z, pending["e"], X_M, P, Q, G)
+        _log_proof(session, "interactive", pending["R"], pending["e"], z, accepted)
+        if not accepted:
             _reject_and_close(session, "invalid_login")
             return
     else:
         if set(message) != {"type", "R", "z"}:
-            channel.send_message(session, {"type": "error", "code": "bad_request"})
+            _reject_and_close(session, "bad_request")
             return
         R = _decode_hex_int(message.get("R"))
         z = _decode_hex_int(message.get("z"))
         if R is None or z is None:
-            channel.send_message(session, {"type": "error", "code": "bad_request"})
+            _reject_and_close(session, "bad_request")
             return
         N = pending["N"]
-        if not verify_noninteractive_login(name, R, z, X_M, N, P, Q, G):
-            _reject_and_close(session, "invalid_login")
-            return
-        try:
-            state.consume_nonce(N)
-        except ValueError:
+        e = H("login", name, X_M, R, N, q=Q)
+        accepted = verify_noninteractive_login(name, R, z, X_M, N, P, Q, G)
+        _log_proof(session, "noninteractive", R, e, z, accepted, N)
+        if not accepted:
             _reject_and_close(session, "invalid_login")
             return
 
@@ -227,10 +264,14 @@ def handle_auth_message(session, message: dict, state) -> None:
     No register, login_start or login_response is accepted once logged_in.
     """
     if session.logged_in or not isinstance(message, dict):
-        channel.send_message(session, {"type": "error", "code": "unexpected_message"})
+        _send_error(session, "unexpected_message")
         return
-    handler = _AUTH_HANDLERS.get(message.get("type"))
+    message_type = message.get("type")
+    if not isinstance(message_type, str):
+        _send_error(session, "unexpected_message")
+        return
+    handler = _AUTH_HANDLERS.get(message_type)
     if handler is None:
-        channel.send_message(session, {"type": "error", "code": "unexpected_message"})
+        _send_error(session, "unexpected_message")
         return
     handler(session, message, state)

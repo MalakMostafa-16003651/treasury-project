@@ -42,6 +42,38 @@ class FounderIdentityTests(unittest.TestCase):
             founder.init_key(self.log)
         self.assertEqual((self.data_dir / "founder" / "signing.key.pem").read_text(), original)
 
+    def test_init_key_preserves_existing_trust_key_when_private_key_is_missing(self):
+        _, existing_public_key = crypto_utils.generate_p256_keypair()
+        original = crypto_utils.public_key_to_pem(existing_public_key).encode("ascii")
+        trust_path = self.public_dir / "founder.pub"
+        trust_path.parent.mkdir(parents=True)
+        trust_path.write_bytes(original)
+
+        with self.assertRaises(SystemExit):
+            founder.init_key(self.log)
+
+        self.assertEqual(trust_path.read_bytes(), original)
+        self.assertFalse((self.data_dir / "founder" / "signing.key.pem").exists())
+
+    def test_init_key_does_not_overwrite_a_private_key_created_after_the_check(self):
+        key_path = self.data_dir / "founder" / "signing.key.pem"
+        existing_key, _ = crypto_utils.generate_p256_keypair()
+        original = crypto_utils.private_key_to_pem(existing_key).encode("ascii")
+        new_pair = crypto_utils.generate_p256_keypair()
+
+        def create_identity_during_generation():
+            key_path.parent.mkdir(parents=True)
+            key_path.write_bytes(original)
+            return new_pair
+
+        with patch.object(crypto_utils, "generate_p256_keypair",
+                          side_effect=create_identity_during_generation):
+            with self.assertRaises(SystemExit):
+                founder.init_key(self.log)
+
+        self.assertEqual(key_path.read_bytes(), original)
+        self.assertFalse((self.public_dir / "founder.pub").exists())
+
     def _write_key_request(self, name: str) -> crypto_utils.ec.EllipticCurvePrivateKey:
         private_key, public_key = crypto_utils.generate_p256_keypair()
         request_dir = self.public_dir / "key-requests"
