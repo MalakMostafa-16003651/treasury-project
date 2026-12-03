@@ -168,6 +168,31 @@ For a selected mode, add the same option to server and member commands.
 The original cleartext hello is available only with explicit `--baseline`
 on server and member. It does not perform the secure handshake or login.
 
+## Refused certificates (show live)
+
+Show that the three bad certificates the examiner asks about are refused. The
+demo builds one valid certificate and three bad ones for M1, each wrong in
+exactly one field, and checks them against the real founder trust key:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.cert_demo
+```
+
+It prints `wrong_issuer`, `wrong_group` and `wrong_name` as REFUSED and the
+valid one as accepted. To also present each bad certificate to a running
+server, start the server pinned to M1 and add `--live`:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --expect-member M1
+.\.venv\Scripts\python.exe -m treasury.cert_demo --live
+```
+
+The server closes each connection: `Certificate verification failed` for the
+wrong issuer and wrong group (`certificates.verify_certificate` checks the
+founder signature and the group), and `Unexpected member identity` for the
+wrong name (the server pin). The wrong-group certificate carries a genuine
+founder signature, so only the group check rejects it.
+
 ## Replayed or changed encrypted frame
 
 This shows the secure channel's integrity protection and produces capture 6. It
