@@ -5,6 +5,11 @@ goal and weakness, run with the flag and show logs + Wireshark, show the damage,
 then restart without the flag and show exactly what stops Mallory. Record with
 OBS at ≤ 3 minutes.
 
+> Tip: `python -m tools.demo_a1` walks these four steps in one terminal with
+> on-screen banners and pauses, so you can record and just advance through it
+> (keep Wireshark capturing alongside). Use the separate-terminal commands below
+> if you prefer the classic layout.
+
 ## Before you hit record (not filmed)
 
 - Fresh identities so the run is clean:
