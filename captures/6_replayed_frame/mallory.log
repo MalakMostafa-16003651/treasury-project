@@ -1,0 +1,6 @@
+mallory  21:52:26  selected replay-frame against the secure channel, expecting member M1
+mallory  21:52:26  replay-frame proxy listening on 127.0.0.1:6000, forwarding to the server on 127.0.0.1:5050; target member->server frame=3
+mallory  21:52:26  member connected from ('127.0.0.1', 60460)
+mallory  21:52:26  REPLAY frame 3 (member->server, 589 bytes): resending the same encrypted frame; its nonce counter repeats, so the server should reject it and close
+mallory  21:52:26  member -> server relay ended: [Errno 9] Bad file descriptor
+mallory  21:52:26  replay-frame relay finished

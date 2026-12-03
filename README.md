@@ -1,8 +1,9 @@
 # Treasury project
 
 M1 now has owner key setup, founder-signed certificates, a signed encrypted
-channel and both login methods. Signed requests, the ledger and A1 are still
-waiting for Kenzy's implementation. This is not a completed M1 submission.
+channel, both login methods, signed requests, the server ledger and the
+mandatory A1 man-in-the-middle demonstration. The Wireshark captures and the
+design sheet are still submission work, so this is not yet a final submission.
 
 GROUP: `16001313-16002622-16003651`
 
@@ -69,13 +70,85 @@ own login secret. Missing/corrupt identity or login files produce an error.
 `requests_unavailable`. It does not implement a ledger or spending approval.
 One server process owns this file.
 
-Normal server mode will load Kenzy's `requests.ServerState` and
-`handle_request_message` from `runtime/data/server/state.json` once integrated.
-Until then it exits with a clear dependency message. The two stores are
-separate; a later full server registers the member's existing public login
-value again. Member requests default to spend 50 for pizza and support
-`--op`, `--amount`, `--reason` and explicit test sequence `--seq`.
-Without the request signer, use `--login-only`.
+## Signed requests and the ledger
+
+In terminal 1 start the normal server:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+```
+
+In terminal 2 log in and send a signed request (default: spend 50 for pizza):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login interactive
+.\.venv\Scripts\python.exe -m treasury.member --name M2 --login noninteractive --amount 20 --reason snacks
+```
+
+Each request is `{"type":"request","op","seq","body","sig"}`, where `sig` is the
+member's ECDSA signature on `["request", GROUP, name, seq, op, body]`. The
+server takes the member's name and public key from the verified handshake, then
+checks the body, the signature and `seq > last_seq`. Only then does it write the
+ledger entry and the new `last_seq` together, in one atomic save to
+`runtime/data/server/state.json`. The server log shows each decision, for
+example `request M1 seq 1 spend 50 (pizza): sig=3045... signature OK, seq 1 > 0,
+added to ledger`.
+
+Rejected requests change nothing. They return `bad_request`, `bad_signature`,
+`stale_sequence` or `login_required`. To show a replay, resend an old
+sequence number:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --seq 1
+```
+
+Registrations, used login nonces, sequences and the ledger survive a restart.
+The `--auth-only` state is a separate file.
+
+## Mandatory attack A1: unsigned handshake (man in the middle)
+
+Mallory's goal is to sit between M1 and the server, read M1's login and
+requests, and change a signed request. She listens on port 6000 and forwards to
+the real server on 5050; M1 is pointed at 6000. Mallory has no certificate and
+reads no private files.
+
+Run the four steps on one laptop, each program in its own terminal. Start the
+server and Mallory first, then M1.
+
+Weak run (the weakness is on):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000 --weak unsigned-handshake
+```
+
+Mallory's log shows the register, login and spend messages in clear, because
+nobody signs the handshake so she completes one with each side. To show she
+still cannot forge a signed request, add `--tamper-request`: she changes the
+first spend amount by +1 but keeps M1's signature, and the server rejects it
+with `bad_signature`.
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake --tamper-request
+```
+
+Secure run (restart every program without `--weak`):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+The server now signs `["hs-server", GROUP, M1, X, Y]`, but Mallory had to send
+the server her own `X'`, so the signature covers `X'`, not the `X` M1 sent. M1
+checks the signature against its own `X` in `channel.member_handshake`
+(`_verify_signature(... ["hs-server", GROUP, member_name, X, Y] ...)`),
+the check fails, M1 closes the connection, and Mallory reads nothing.
+
+Use `--host`, `--listen-port` and `--server-port` to move the ports; `--member`
+labels the expected member.
 
 ## Transport modes
 
@@ -83,10 +156,9 @@ Secure mode is the default. The following deliberate weaknesses are explicit
 options on both endpoints:
 
 - `--weak unsigned-handshake`: certificates are checked and traffic is
-  encrypted, but handshake signatures are omitted. This supplies the A1 hook;
-  Mallory's proxy demonstration is still pending.
+  encrypted, but handshake signatures are omitted. This drives attack A1 above.
 - `--weak no-encryption`: the handshake remains signed, then application
-  frames are plaintext for the required capture.
+  frames are plaintext (used to make capture `1_plain`).
 
 For a selected mode, add the same option to server and member commands.
 `--expect-member M1` pins the server to M1 for wrong-name rejection tests.
@@ -94,6 +166,116 @@ For a selected mode, add the same option to server and member commands.
 
 The original cleartext hello is available only with explicit `--baseline`
 on server and member. It does not perform the secure handshake or login.
+
+## Refused certificates (show live)
+
+Show that the three bad certificates the examiner asks about are refused. The
+demo builds one valid certificate and three bad ones for M1, each wrong in
+exactly one field, and checks them against the real founder trust key:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.cert_demo
+```
+
+It prints `wrong_issuer`, `wrong_group` and `wrong_name` as REFUSED and the
+valid one as accepted. To also present each bad certificate to a running
+server, start the server pinned to M1 and add `--live`:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --expect-member M1
+.\.venv\Scripts\python.exe -m treasury.cert_demo --live
+```
+
+The server closes each connection: `Certificate verification failed` for the
+wrong issuer and wrong group (`certificates.verify_certificate` checks the
+founder signature and the group), and `Unexpected member identity` for the
+wrong name (the server pin). The wrong-group certificate carries a genuine
+founder signature, so only the group check rejects it.
+
+## Replayed or changed encrypted frame
+
+This shows the secure channel's integrity protection and produces capture 6. It
+uses the normal signed handshake; Mallory relays the session byte-for-byte (she
+cannot read it) and injects one fault into a member->server frame.
+
+Resend one captured frame (its nonce counter repeats):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack replay-frame
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+The server logs `Unexpected encrypted frame counter: expected 1, received 0`
+and closes the connection. Change one bit in a frame instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.mallory --attack tamper-frame
+```
+
+Now the server logs `Encrypted frame authentication failed` (the AES-GCM tag)
+and closes. Both checks are in `channel.SecureChannel.decrypt`. `--frame-index`
+chooses which member->server frame to hit (default 3, the first encrypted frame
+after the two handshake frames).
+
+## Wireshark captures — making each one
+
+On Windows install Npcap with loopback support and capture on the "Adapter for
+loopback traffic capture"; on macOS use `lo0`, on Linux `lo`. In every capture
+use the display filter `tcp.port == 5050 || tcp.port == 6000` and
+Analyze > Follow > TCP Stream to read a conversation. Start the capture, run the
+commands, then stop and save. Keep each program's `runtime/logs/<name>.log` from
+the same run in the capture's folder.
+
+Ready-made reference captures from these exact runs are in `captures/` (see
+`captures/CAPTURES_README.md`); re-capture live for the evaluation.
+
+**1_plain** — login and request readable. Start the capture, then:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak no-encryption
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --weak no-encryption --login interactive
+```
+
+Point at the 127.0.0.1:5050 stream: the login `R`/`z` and the
+`{"op":"spend","body":{"amount":50,"reason":"pizza"}}` request in clear.
+
+**2_secure** — the same run, secure (restart without `--weak`):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login interactive
+```
+
+Point at the three clear handshake messages (GROUP inside both certificates, X
+and Y), then only ciphertext, each frame starting with the nonce counter
+0, 1, 2, ...
+
+**3_A1_mitm** — the A1 weak run (server, Mallory, then M1), from the A1 section:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000 --weak unsigned-handshake
+```
+
+Point at the two TCP connections: M1 to Mallory on port 6000 and Mallory to the
+server on port 5050. The X M1 sends differs from the X' Mallory sends onward
+(both values are in `mallory.log`).
+
+**6_replayed_frame** — the replay run (server, Mallory, then M1), secure:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack replay-frame
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+Point at the repeated nonce counter on the resent frame and the server closing
+the connection (`server.log`: "Unexpected encrypted frame counter").
+
+Captures `4_A3_short_challenge` and `5_A4_replay` belong to bonus attacks A3/A4,
+which this team did not select; confirm with the TA whether they are waived.
 
 ## Files and evidence
 
@@ -106,7 +288,8 @@ Use `secrets` for secret random values. Keep `GROUP` consistent in
 certificates, transcripts, hashes and key derivation. Request identity must
 come from the verified Session, never an application claim.
 
-Wireshark captures use loopback with
-`tcp.port == 5050 || tcp.port == 6000`. On Windows, install Npcap's
-loopback support. The attack demos, captures and final design sheet remain
-submission work. Review any capture/log evidence before publishing it.
+Reference captures are in `captures/` (each with its run logs; see
+`captures/CAPTURES_README.md`), and `tools/capture_m1.py` regenerates them on
+Linux. See "Wireshark captures" above for how to make each one. The final design
+sheet and the live screen recordings remain submission work. Review any
+capture/log evidence before publishing it.

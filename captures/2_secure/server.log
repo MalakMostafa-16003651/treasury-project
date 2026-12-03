@@ -1,0 +1,18 @@
+server   21:52:22  listening for M1 sessions on 127.0.0.1:5050
+server   21:52:22  sent handshake to M1: certificate OK, X=04018f25, Y=04da5bf8
+server   21:52:22  handshake accepted from M1: GROUP=16001313-16002622-16003651, signature=OK, mode=secure
+server   21:52:22  auth M1: registered=False
+server   21:52:22  sent application frame type=auth_status, counter=0, mode=secure
+server   21:52:22  received application frame type=register, counter=0, mode=secure
+server   21:52:22  registration M1: X_M=7b99a5ab accepted
+server   21:52:22  sent application frame type=register_result, counter=1, mode=secure
+server   21:52:22  received application frame type=login_start, counter=1, mode=secure
+server   21:52:22  login M1 interactive: R=3eec04f2 e=9654ec60 challenge issued
+server   21:52:22  sent application frame type=login_challenge, counter=2, mode=secure
+server   21:52:22  received application frame type=login_response, counter=2, mode=secure
+server   21:52:22  login M1 interactive: R=3eec04f2 e=9654ec60 z=12de7a03; g^z = R*X^e: OK; decision=accepted
+server   21:52:22  sent application frame type=login_result, counter=3, mode=secure
+server   21:52:22  received application frame type=request, counter=3, mode=secure
+server   21:52:22  request M1 seq 1 spend 50 (pizza): sig=30460221 signature OK, seq 1 > 0, added to ledger (1 entries)
+server   21:52:22  sent application frame type=request_result, counter=4, mode=secure
+server   21:52:22  server stopped

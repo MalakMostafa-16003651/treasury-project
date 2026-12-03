@@ -1,0 +1,11 @@
+M1       21:52:25  sent handshake X=04beb4ab
+M1       21:52:25  handshake accepted: GROUP=16001313-16002622-16003651, server certificate OK, signature=skipped, Y=04f27bef, mode=unsigned-handshake
+M1       21:52:25  received application frame type=auth_status, counter=0, mode=unsigned-handshake
+M1       21:52:25  sent application frame type=login_start, counter=0, mode=unsigned-handshake
+M1       21:52:25  received application frame type=login_challenge, counter=1, mode=unsigned-handshake
+M1       21:52:25  sent application frame type=login_response, counter=1, mode=unsigned-handshake
+M1       21:52:25  received application frame type=login_result, counter=2, mode=unsigned-handshake
+M1       21:52:25  login M1 OK using interactive; last accepted sequence=2
+M1       21:52:25  sent application frame type=request, counter=2, mode=unsigned-handshake
+M1       21:52:25  received application frame type=request_result, counter=3, mode=unsigned-handshake
+M1       21:52:25  request seq=3 accepted

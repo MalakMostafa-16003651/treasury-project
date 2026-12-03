@@ -1,0 +1,18 @@
+mallory  21:52:25  selected A1, weakness=unsigned-handshake, expecting member M1
+mallory  21:52:25  A1 proxy listening on 127.0.0.1:6000, forwarding to the server on 127.0.0.1:5050 (mode=weak unsigned-handshake)
+mallory  21:52:25  member connected from ('127.0.0.1', 60456)
+mallory  21:52:25  saw handshake 1 from M1: cert group=16001313-16002622-16003651, X=04beb4ab
+mallory  21:52:25  sent handshake 1 to server with M1's cert but HER X'=0428321f (member's X was 04beb4ab)
+mallory  21:52:25  saw handshake 2 from server: Y=04640587, signature=absent
+mallory  21:52:25  sent handshake 2 to M1 with the server's cert but HER Y'=04f27bef (server's Y was 04640587)
+mallory  21:52:25  relayed the empty third handshake message to the server
+mallory  21:52:25  derived both channel key sets; now relaying frames in clear for M1
+mallory  21:52:25  read server -> M1: {"registered": true, "type": "auth_status"}
+mallory  21:52:25  read M1 -> server: {"R": "304f620f...", "mode": "interactive", "type": "login_start"}
+mallory  21:52:25  read server -> M1: {"e": "6987d2e9...", "type": "login_challenge"}
+mallory  21:52:25  read M1 -> server: {"type": "login_response", "z": "1c575d49..."}
+mallory  21:52:25  read server -> M1: {"last_seq": 2, "ok": true, "type": "login_result"}
+mallory  21:52:25  read M1 -> server: {"body": {"amount": 50, "reason": "pizza"}, "op": "spend", "seq": 3, "sig": "30450221...", "type": "request"}
+mallory  21:52:25  read server -> M1: {"ok": true, "seq": 3, "type": "request_result"}
+mallory  21:52:25  server -> M1 relay ended: [Errno 9] Bad file descriptor
+mallory  21:52:25  A1 relay finished for M1
