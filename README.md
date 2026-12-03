@@ -230,6 +230,8 @@ Use `secrets` for secret random values. Keep `GROUP` consistent in
 certificates, transcripts, hashes and key derivation. Request identity must
 come from the verified Session, never an application claim.
 
+Reference captures made from these programs on loopback are in `captures/` (each with its run logs; see `captures/CAPTURES_README.md`), and `tools/capture_m1.py` regenerates them on Linux. Re-capture live with Wireshark for the evaluation.
+
 Wireshark captures use loopback with
 `tcp.port == 5050 || tcp.port == 6000`. On Windows, install Npcap's
 loopback support. The attack demos, captures and final design sheet remain
