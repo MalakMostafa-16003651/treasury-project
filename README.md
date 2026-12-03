@@ -156,10 +156,9 @@ Secure mode is the default. The following deliberate weaknesses are explicit
 options on both endpoints:
 
 - `--weak unsigned-handshake`: certificates are checked and traffic is
-  encrypted, but handshake signatures are omitted. This supplies the A1 hook;
-  Mallory's proxy demonstration is still pending.
+  encrypted, but handshake signatures are omitted. This drives attack A1 above.
 - `--weak no-encryption`: the handshake remains signed, then application
-  frames are plaintext for the required capture.
+  frames are plaintext (used to make capture `1_plain`).
 
 For a selected mode, add the same option to server and member commands.
 `--expect-member M1` pins the server to M1 for wrong-name rejection tests.
@@ -219,6 +218,65 @@ and closes. Both checks are in `channel.SecureChannel.decrypt`. `--frame-index`
 chooses which member->server frame to hit (default 3, the first encrypted frame
 after the two handshake frames).
 
+## Wireshark captures — making each one
+
+On Windows install Npcap with loopback support and capture on the "Adapter for
+loopback traffic capture"; on macOS use `lo0`, on Linux `lo`. In every capture
+use the display filter `tcp.port == 5050 || tcp.port == 6000` and
+Analyze > Follow > TCP Stream to read a conversation. Start the capture, run the
+commands, then stop and save. Keep each program's `runtime/logs/<name>.log` from
+the same run in the capture's folder.
+
+Ready-made reference captures from these exact runs are in `captures/` (see
+`captures/CAPTURES_README.md`); re-capture live for the evaluation.
+
+**1_plain** — login and request readable. Start the capture, then:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak no-encryption
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --weak no-encryption --login interactive
+```
+
+Point at the 127.0.0.1:5050 stream: the login `R`/`z` and the
+`{"op":"spend","body":{"amount":50,"reason":"pizza"}}` request in clear.
+
+**2_secure** — the same run, secure (restart without `--weak`):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login interactive
+```
+
+Point at the three clear handshake messages (GROUP inside both certificates, X
+and Y), then only ciphertext, each frame starting with the nonce counter
+0, 1, 2, ...
+
+**3_A1_mitm** — the A1 weak run (server, Mallory, then M1), from the A1 section:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000 --weak unsigned-handshake
+```
+
+Point at the two TCP connections: M1 to Mallory on port 6000 and Mallory to the
+server on port 5050. The X M1 sends differs from the X' Mallory sends onward
+(both values are in `mallory.log`).
+
+**6_replayed_frame** — the replay run (server, Mallory, then M1), secure:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack replay-frame
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+Point at the repeated nonce counter on the resent frame and the server closing
+the connection (`server.log`: "Unexpected encrypted frame counter").
+
+Captures `4_A3_short_challenge` and `5_A4_replay` belong to bonus attacks A3/A4,
+which this team did not select; confirm with the TA whether they are waived.
+
 ## Files and evidence
 
 Private role files stay under `runtime/data/<role>/`; public trust,
@@ -230,9 +288,8 @@ Use `secrets` for secret random values. Keep `GROUP` consistent in
 certificates, transcripts, hashes and key derivation. Request identity must
 come from the verified Session, never an application claim.
 
-Reference captures made from these programs on loopback are in `captures/` (each with its run logs; see `captures/CAPTURES_README.md`), and `tools/capture_m1.py` regenerates them on Linux. Re-capture live with Wireshark for the evaluation.
-
-Wireshark captures use loopback with
-`tcp.port == 5050 || tcp.port == 6000`. On Windows, install Npcap's
-loopback support. The attack demos, captures and final design sheet remain
-submission work. Review any capture/log evidence before publishing it.
+Reference captures are in `captures/` (each with its run logs; see
+`captures/CAPTURES_README.md`), and `tools/capture_m1.py` regenerates them on
+Linux. See "Wireshark captures" above for how to make each one. The final design
+sheet and the live screen recordings remain submission work. Review any
+capture/log evidence before publishing it.
