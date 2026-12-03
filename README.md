@@ -1,9 +1,9 @@
 # Treasury project
 
 M1 now has owner key setup, founder-signed certificates, a signed encrypted
-channel, both login methods, signed requests and the server ledger. Mallory's
-A1 demonstration and the Wireshark evidence are still pending, so this is not
-yet a completed M1 submission.
+channel, both login methods, signed requests, the server ledger and the
+mandatory A1 man-in-the-middle demonstration. The Wireshark captures and the
+design sheet are still submission work, so this is not yet a final submission.
 
 GROUP: `16001313-16002622-16003651`
 
@@ -104,6 +104,51 @@ sequence number:
 
 Registrations, used login nonces, sequences and the ledger survive a restart.
 The `--auth-only` state is a separate file.
+
+## Mandatory attack A1: unsigned handshake (man in the middle)
+
+Mallory's goal is to sit between M1 and the server, read M1's login and
+requests, and change a signed request. She listens on port 6000 and forwards to
+the real server on 5050; M1 is pointed at 6000. Mallory has no certificate and
+reads no private files.
+
+Run the four steps on one laptop, each program in its own terminal. Start the
+server and Mallory first, then M1.
+
+Weak run (the weakness is on):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000 --weak unsigned-handshake
+```
+
+Mallory's log shows the register, login and spend messages in clear, because
+nobody signs the handshake so she completes one with each side. To show she
+still cannot forge a signed request, add `--tamper-request`: she changes the
+first spend amount by +1 but keeps M1's signature, and the server rejects it
+with `bad_signature`.
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1 --weak unsigned-handshake --tamper-request
+```
+
+Secure run (restart every program without `--weak`):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack A1
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+The server now signs `["hs-server", GROUP, M1, X, Y]`, but Mallory had to send
+the server her own `X'`, so the signature covers `X'`, not the `X` M1 sent. M1
+checks the signature against its own `X` in `channel.member_handshake`
+(`_verify_signature(... ["hs-server", GROUP, member_name, X, Y] ...)`),
+the check fails, M1 closes the connection, and Mallory reads nothing.
+
+Use `--host`, `--listen-port` and `--server-port` to move the ports; `--member`
+labels the expected member.
 
 ## Transport modes
 
