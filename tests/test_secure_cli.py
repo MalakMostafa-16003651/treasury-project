@@ -51,6 +51,11 @@ class SecureCliTests(unittest.TestCase):
 
     @contextmanager
     def auth_server(self):
+        with self.server_process("--auth-only") as port:
+            yield port
+
+    @contextmanager
+    def server_process(self, *extra):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
@@ -58,7 +63,7 @@ class SecureCliTests(unittest.TestCase):
         log_path = self.workdir / f"server-process-{self._server_number}.log"
         with log_path.open("w", encoding="utf-8") as server_output:
             process = subprocess.Popen(
-                [sys.executable, "-m", "treasury.server", "--auth-only", "--port", str(port)],
+                [sys.executable, "-m", "treasury.server", *extra, "--port", str(port)],
                 cwd=self.workdir, env=self.environment, stdout=server_output,
                 stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -67,7 +72,7 @@ class SecureCliTests(unittest.TestCase):
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
-                        self.fail("Auth-only server exited during startup:\n"
+                        self.fail("Server exited during startup:\n"
                                   + log_path.read_text(encoding="utf-8"))
                     try:
                         with socket.create_connection(("127.0.0.1", port), timeout=0.2):
@@ -75,7 +80,7 @@ class SecureCliTests(unittest.TestCase):
                     except OSError:
                         time.sleep(0.025)
                 else:
-                    self.fail("Auth-only server never listened:\n"
+                    self.fail("Server never listened:\n"
                               + log_path.read_text(encoding="utf-8"))
                 yield port
                 self.assertIsNone(process.poll(), "Server unexpectedly stopped during the session")
@@ -126,20 +131,38 @@ class SecureCliTests(unittest.TestCase):
         self.assertEqual(reloaded["members"], persisted["members"])
         self.assertFalse((self.workdir / "runtime/data/server/state.json").exists())
 
-    def test_missing_request_implementation_has_explicit_cli_errors(self):
-        result = self.run_python("-m", "treasury.server")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("request state/handler is not integrated", result.stdout)
-        self.assertIn("--auth-only", result.stdout)
-        self.assertNotIn("Traceback", result.stdout)
+    def test_members_send_signed_requests_that_reach_the_ledger(self):
+        state_path = self.workdir / "runtime/data/server/state.json"
+        with self.server_process() as port:
+            for name in ("M1", "M2"):
+                for mode in ("interactive", "noninteractive"):
+                    with self.subTest(member=name, login=mode):
+                        result = self.member_login(name, mode, port, login_only=False)
+                        self.assertEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(f"login {name} OK using {mode}", result.stdout)
+                        self.assertIn("accepted", result.stdout)
+            # An explicit old sequence is a replay and must be refused.
+            replay = self.run_python("-m", "treasury.member", "--name", "M1", "--port", str(port),
+                                     "--seq", "1")
+            self.assertNotEqual(replay.returncode, 0, replay.stdout)
+            self.assertIn("stale_sequence", replay.stdout)
+            self.assertNotIn("Traceback", replay.stdout)
 
-        with self.auth_server() as port:
-            result = self.member_login("M1", "interactive", port, login_only=False)
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("login M1 OK using interactive", result.stdout)
-            self.assertIn("signed requests are not integrated", result.stdout)
-            self.assertIn("--login-only", result.stdout)
-            self.assertNotIn("Traceback", result.stdout)
+        ledger = json.loads(state_path.read_text(encoding="utf-8"))["ledger"]
+        self.assertEqual([(e["name"], e["seq"]) for e in ledger],
+                         [("M1", 1), ("M1", 2), ("M2", 1), ("M2", 2)])
+        self.assertTrue(all(e["op"] == "spend" and e["body"] == {"amount": 50, "reason": "pizza"}
+                            for e in ledger))
+
+        # Sequences and the ledger survive a restart.
+        with self.server_process() as port:
+            result = self.run_python("-m", "treasury.member", "--name", "M2", "--port", str(port),
+                                     "--amount", "7", "--reason", "books")
+            self.assertEqual(result.returncode, 0, result.stdout)
+        ledger = json.loads(state_path.read_text(encoding="utf-8"))["ledger"]
+        self.assertEqual((ledger[-1]["name"], ledger[-1]["seq"], ledger[-1]["body"]),
+                         ("M2", 3, {"amount": 7, "reason": "books"}))
+        self.assertEqual(len(ledger), 5)
 
     def test_auth_only_rejects_a_signed_request_after_real_login(self):
         script = textwrap.dedent("""

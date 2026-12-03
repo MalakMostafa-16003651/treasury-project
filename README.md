@@ -1,8 +1,9 @@
 # Treasury project
 
 M1 now has owner key setup, founder-signed certificates, a signed encrypted
-channel and both login methods. Signed requests, the ledger and A1 are still
-waiting for Kenzy's implementation. This is not a completed M1 submission.
+channel, both login methods, signed requests and the server ledger. Mallory's
+A1 demonstration and the Wireshark evidence are still pending, so this is not
+yet a completed M1 submission.
 
 GROUP: `16001313-16002622-16003651`
 
@@ -69,13 +70,40 @@ own login secret. Missing/corrupt identity or login files produce an error.
 `requests_unavailable`. It does not implement a ledger or spending approval.
 One server process owns this file.
 
-Normal server mode will load Kenzy's `requests.ServerState` and
-`handle_request_message` from `runtime/data/server/state.json` once integrated.
-Until then it exits with a clear dependency message. The two stores are
-separate; a later full server registers the member's existing public login
-value again. Member requests default to spend 50 for pizza and support
-`--op`, `--amount`, `--reason` and explicit test sequence `--seq`.
-Without the request signer, use `--login-only`.
+## Signed requests and the ledger
+
+In terminal 1 start the normal server:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+```
+
+In terminal 2 log in and send a signed request (default: spend 50 for pizza):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --login interactive
+.\.venv\Scripts\python.exe -m treasury.member --name M2 --login noninteractive --amount 20 --reason snacks
+```
+
+Each request is `{"type":"request","op","seq","body","sig"}`, where `sig` is the
+member's ECDSA signature on `["request", GROUP, name, seq, op, body]`. The
+server takes the member's name and public key from the verified handshake, then
+checks the body, the signature and `seq > last_seq`. Only then does it write the
+ledger entry and the new `last_seq` together, in one atomic save to
+`runtime/data/server/state.json`. The server log shows each decision, for
+example `request M1 seq 1 spend 50 (pizza): sig=3045... signature OK, seq 1 > 0,
+added to ledger`.
+
+Rejected requests change nothing. They return `bad_request`, `bad_signature`,
+`stale_sequence` or `login_required`. To show a replay, resend an old
+sequence number:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --seq 1
+```
+
+Registrations, used login nonces, sequences and the ledger survive a restart.
+The `--auth-only` state is a separate file.
 
 ## Transport modes
 
