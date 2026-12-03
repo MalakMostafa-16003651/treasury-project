@@ -139,6 +139,12 @@ class ServerStateTests(unittest.TestCase):
             {k: v for k, v in good.items() if k != "ledger"},
             {**good, "members": {"M1": {**good["members"]["M1"], "last_seq": 7}}},
             {**good, "used_login_nonces": ["abc"]},
+            # A registered member with last_seq > 0 but no ledger entry at all.
+            {**good, "members": {**good["members"],
+                                 "M2": {"X_M": format(X_M(777), "x"), "last_seq": 7}}},
+            # A ledger entry for a member that is not registered.
+            {**good, "ledger": good["ledger"] + [{"name": "M3", "seq": 1, "op": "spend",
+                                                  "body": BODY, "sig": "00"}]},
         ]
         for variant in variants:
             with self.subTest(variant=variant):

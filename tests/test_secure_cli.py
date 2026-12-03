@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 class SecureCliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._temporary = tempfile.TemporaryDirectory(prefix="treasury-cli-")
+        cls._temporary = tempfile.TemporaryDirectory(prefix="treasury-cli-", ignore_cleanup_errors=True)
         cls.addClassCleanup(cls._temporary.cleanup)
         cls.workdir = Path(cls._temporary.name)
         cls.environment = os.environ.copy()

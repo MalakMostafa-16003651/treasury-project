@@ -26,7 +26,7 @@ def _free_port() -> int:
 
 class SecureFrameTests(unittest.TestCase):
     def setUp(self):
-        self._temporary = tempfile.TemporaryDirectory(prefix="treasury-frame-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="treasury-frame-", ignore_cleanup_errors=True)
         self.addCleanup(self._temporary.cleanup)
         self.workdir = Path(self._temporary.name)
         self.environment = os.environ.copy()

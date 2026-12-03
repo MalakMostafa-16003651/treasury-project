@@ -173,9 +173,14 @@ class ServerState:
             if not _is_int(entry["seq"]) or entry["seq"] <= highest.get(entry["name"], 0):
                 raise ValueError("Ledger sequences must increase per member")
             highest[entry["name"]] = entry["seq"]
-        for name, seq in highest.items():
-            member = state["members"].get(name)
-            if member is None or member["last_seq"] != seq:
+        # Every ledger entry must belong to a registered member, and every
+        # member's last_seq must equal its highest ledger seq (0 when it has no
+        # ledger entry): last_seq=7 with no matching entries is invalid state.
+        for name in highest:
+            if name not in state["members"]:
+                raise ValueError("Ledger references an unregistered member")
+        for name, member in state["members"].items():
+            if member["last_seq"] != highest.get(name, 0):
                 raise ValueError("Ledger and stored sequence disagree")
 
     @staticmethod

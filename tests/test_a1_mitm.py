@@ -26,7 +26,7 @@ def _free_port() -> int:
 
 class A1Tests(unittest.TestCase):
     def setUp(self):
-        self._temporary = tempfile.TemporaryDirectory(prefix="treasury-a1-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="treasury-a1-", ignore_cleanup_errors=True)
         self.addCleanup(self._temporary.cleanup)
         self.workdir = Path(self._temporary.name)
         self.environment = os.environ.copy()
