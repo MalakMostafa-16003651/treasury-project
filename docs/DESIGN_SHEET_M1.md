@@ -12,12 +12,9 @@ derivation and every signed message.
 
 | Member | Student ID |
 |---|---|
+| Kenzy Mohamed | 16001313 |
+| Lama El Gendy | 16002622 |
 | Malak Mostafa | 16003651 |
-| Kenzy Mohamed | *(16001313 / 16002622 — confirm)* |
-| Lama El Gendy | *(16001313 / 16002622 — confirm)* |
-
-> Confirm which ID belongs to Kenzy and which to Lama before submitting. Only
-> Malak's ID (16003651) is fixed by the repository owner handle.
 
 ## Table of values (Milestone 1)
 
