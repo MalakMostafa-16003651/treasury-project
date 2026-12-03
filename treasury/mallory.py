@@ -222,26 +222,118 @@ def run_a1(host, listen_port, server_port, log, weak, tamper):
         _close(member_sock, server_sock)
 
 
+# --- Replayed / changed encrypted frame: transparent byte relay + one fault ---
+#
+# These run against the SECURE signed handshake. Mallory cannot read the
+# channel, so she forwards every length-prefixed frame byte-for-byte while the
+# member and server complete a real end-to-end handshake. She then injects one
+# fault into a member->server frame and the server's own integrity checks close
+# the connection: a duplicate repeats the nonce counter, and a flipped bit fails
+# the AES-GCM tag. --frame-index selects which member->server frame (counting
+# both signed handshake frames, so 3 is the first encrypted application frame).
+
+def _relay_server_to_member_plain(member_sock, server_sock, log):
+    try:
+        while True:
+            frame = recv_frame(server_sock)
+            if frame is None:
+                break
+            send_frame(member_sock, frame)
+    except (ProtocolError, OSError) as exc:
+        log.info("server -> member relay ended: %s", exc)
+    finally:
+        _close(member_sock)
+
+
+def _relay_member_to_server_with_fault(member_sock, server_sock, log, mode, target):
+    index = 0
+    try:
+        while True:
+            frame = recv_frame(member_sock)
+            if frame is None:
+                break
+            index += 1
+            if index == target and mode == "tamper-frame":
+                tampered = bytearray(frame)
+                tampered[-1] ^= 0x01
+                log.info("TAMPER frame %d (member->server, %d bytes): flipped one bit in the "
+                         "ciphertext/tag; the server's AES-GCM check should fail and close",
+                         index, len(frame))
+                send_frame(server_sock, bytes(tampered))
+                continue
+            send_frame(server_sock, frame)
+            if index == target and mode == "replay-frame":
+                log.info("REPLAY frame %d (member->server, %d bytes): resending the same "
+                         "encrypted frame; its nonce counter repeats, so the server should "
+                         "reject it and close", index, len(frame))
+                send_frame(server_sock, frame)
+    except (ProtocolError, OSError) as exc:
+        log.info("member -> server relay ended: %s", exc)
+    finally:
+        _close(server_sock)
+
+
+def run_frame_attack(host, listen_port, server_port, log, mode, frame_index):
+    """Transparently relay one secure session and inject a replay/tamper fault."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, listen_port))
+        listener.listen()
+        log.info("%s proxy listening on %s:%d, forwarding to the server on %s:%d; "
+                 "target member->server frame=%d", mode, host, listen_port, host,
+                 server_port, frame_index)
+        member_sock, address = listener.accept()
+    member_sock.settimeout(SOCKET_TIMEOUT_SECONDS)
+    log.info("member connected from %s", address)
+    server_sock = socket.create_connection((host, server_port), timeout=SOCKET_TIMEOUT_SECONDS)
+    try:
+        up = threading.Thread(target=_relay_member_to_server_with_fault, args=(
+            member_sock, server_sock, log, mode, frame_index))
+        down = threading.Thread(target=_relay_server_to_member_plain, args=(
+            member_sock, server_sock, log))
+        up.start()
+        down.start()
+        up.join()
+        down.join()
+        log.info("%s relay finished", mode)
+    finally:
+        _close(member_sock, server_sock)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Treasury attack harness (local lab only)")
-    parser.add_argument("--attack", required=True, choices=["A1"])
+    parser.add_argument("--attack", required=True,
+                        choices=["A1", "replay-frame", "tamper-frame"])
     parser.add_argument("--weak", choices=["unsigned-handshake"],
-                        help="omit for the secure comparison run")
+                        help="A1 only; omit for the secure comparison run")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--listen-port", type=int, default=MALLORY_PORT)
     parser.add_argument("--server-port", type=int, default=SERVER_PORT)
     parser.add_argument("--member", choices=MEMBER_NAMES, default="M1",
                         help="the member Mallory expects to connect (labelling only)")
     parser.add_argument("--tamper-request", action="store_true",
-                        help="change the first spend amount by +1, keeping its signature")
+                        help="A1 only: change the first spend amount by +1, keeping its signature")
+    parser.add_argument("--frame-index", type=int, default=3,
+                        help="replay/tamper: which member->server frame to hit (default 3, "
+                             "the first encrypted frame after the two handshake frames)")
     args = parser.parse_args()
     validate_group()
+    if args.weak and args.attack != "A1":
+        parser.error("--weak applies only to attack A1")
+    if args.frame_index < 1:
+        parser.error("--frame-index must be positive")
     log = get_logger("mallory")
-    weak = args.weak == "unsigned-handshake"
-    log.info("selected %s, weakness=%s, expecting member %s",
-             args.attack, args.weak or "none (secure comparison)", args.member)
     try:
-        run_a1(args.host, args.listen_port, args.server_port, log, weak, args.tamper_request)
+        if args.attack == "A1":
+            weak = args.weak == "unsigned-handshake"
+            log.info("selected A1, weakness=%s, expecting member %s",
+                     args.weak or "none (secure comparison)", args.member)
+            run_a1(args.host, args.listen_port, args.server_port, log, weak, args.tamper_request)
+        else:
+            log.info("selected %s against the secure channel, expecting member %s",
+                     args.attack, args.member)
+            run_frame_attack(args.host, args.listen_port, args.server_port, log,
+                             args.attack, args.frame_index)
     except KeyboardInterrupt:
         log.info("mallory stopped")
     except (OSError, ProtocolError) as exc:

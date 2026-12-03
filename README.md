@@ -168,6 +168,32 @@ For a selected mode, add the same option to server and member commands.
 The original cleartext hello is available only with explicit `--baseline`
 on server and member. It does not perform the secure handshake or login.
 
+## Replayed or changed encrypted frame
+
+This shows the secure channel's integrity protection and produces capture 6. It
+uses the normal signed handshake; Mallory relays the session byte-for-byte (she
+cannot read it) and injects one fault into a member->server frame.
+
+Resend one captured frame (its nonce counter repeats):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+.\.venv\Scripts\python.exe -m treasury.mallory --attack replay-frame
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --port 6000
+```
+
+The server logs `Unexpected encrypted frame counter: expected 1, received 0`
+and closes the connection. Change one bit in a frame instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.mallory --attack tamper-frame
+```
+
+Now the server logs `Encrypted frame authentication failed` (the AES-GCM tag)
+and closes. Both checks are in `channel.SecureChannel.decrypt`. `--frame-index`
+chooses which member->server frame to hit (default 3, the first encrypted frame
+after the two handshake frames).
+
 ## Files and evidence
 
 Private role files stay under `runtime/data/<role>/`; public trust,
