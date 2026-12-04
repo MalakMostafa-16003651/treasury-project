@@ -6,6 +6,12 @@ mandatory A1 man-in-the-middle demonstration, plus the replayed/changed frame
 and bad-certificate demos. The M1 Wireshark captures are in `captures/`. The M1
 design sheet is `docs/DESIGN_SHEET_M1.md`. Still to do: the A1 screen recording.
 
+Milestone 2 (threshold vault opening) is in progress: the server opening state,
+verified decryption shares and combining (Malak) and the member consent side
+with the mandatory attack A5 (Kenzy) are implemented and tested. The founder's
+M2 setup and `treasury/vault.py` file format (Lama) are still to be merged. See
+"Opening the vault (Milestone 2)" below and `docs/M2_A5_SCRIPT.md`.
+
 GROUP: `16001313-16002622-16003651`
 
 ## Install
@@ -248,8 +254,42 @@ With M3 sending `d_3 * g`, the weak run ends in `vault did NOT open ... nobody
 can tell which share was wrong`. The secure run logs `c1^z = T2*d_i^e: FAILED`
 for M3, rejects and excludes it, and opens with another member. The check is
 `opening.check_decryption_proof`. Message formats, the founder package and
-the threshold API are in `docs/M2_INTERFACES.md`. Founder setup and the
-member commands come with Lama's and Kiki's M2 parts.
+the threshold API are in `docs/M2_INTERFACES.md`.
+
+## Opening the vault (Milestone 2, member side)
+
+A member opens the vault with these commands. Each member reads only its own
+share file `runtime/data/<name>/share.json` (written by the founder's M2 setup),
+verifies the founder's commitments, and checks its own share `g^(s_i) = h_i`
+before taking part. One member starts the opening and contributes its share;
+the others contribute to the opening in progress:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --open-vault
+.\.venv\Scripts\python.exe -m treasury.member --name M3 --contribute
+.\.venv\Scripts\python.exe -m treasury.member --name M5 --contribute
+```
+
+`--open-vault` sends the M1 signed `open_vault` request (recorded in the M1
+ledger, bound to this vault's `vault_id`) and then this member's decryption
+share with its proof. `--contribute` sends only the share, to the opening
+already in progress. Run the same with `M2`, `M4`, `M5` to show a second subset
+opens the identical file (same SHA-256), and with only two members to show it
+does not open.
+
+For the mandatory attack A5, `--weak no-proof` omits the proof and `--cheat`
+sends `d_i * g` (the cheating member). The four steps and the one-command
+`python -m tools.demo_a5` walk-through are in `docs/M2_A5_SCRIPT.md`:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M3 --contribute --cheat          # secure: rejected
+.\.venv\Scripts\python.exe -m treasury.member --name M3 --contribute --weak no-proof --cheat  # weak
+```
+
+The founder's M2 setup (share files and the vault package) and
+`treasury/vault.py` (Lama) are needed for the live multi-terminal run. Until
+they land, the member side and A5 are exercised end to end by
+`tests/test_m2_member.py` and `python -m tools.demo_a5`.
 
 ## Wireshark captures — making each one
 
