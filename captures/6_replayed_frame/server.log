@@ -1,11 +1,11 @@
-server   21:52:26  listening for M1 sessions on 127.0.0.1:5050
-server   21:52:26  sent handshake to M1: certificate OK, X=044f1e6a, Y=04b897b5
-server   21:52:26  handshake accepted from M1: GROUP=16001313-16002622-16003651, signature=OK, mode=secure
-server   21:52:26  auth M1: registered=True
-server   21:52:26  sent application frame type=auth_status, counter=0, mode=secure
-server   21:52:26  received application frame type=login_start, counter=0, mode=secure
-server   21:52:26  login M1 interactive: R=fd6602eb e=1d08d7f0 challenge issued
-server   21:52:26  sent application frame type=login_challenge, counter=1, mode=secure
-server   21:52:26  application receive rejected: Unexpected encrypted frame counter: expected 1, received 0; closing connection
-server   21:52:26  connection from ('127.0.0.1', 39030) rejected: Unexpected encrypted frame counter: expected 1, received 0
-server   21:52:26  server stopped
+server   09:37:28  listening for M1 sessions on 127.0.0.1:5050
+server   09:37:29  sent handshake to M1: certificate OK, X=049cf187, Y=04f262a4
+server   09:37:29  handshake accepted from M1: GROUP=16001313-16002622-16003651, signature=OK, mode=secure
+server   09:37:29  auth M1: registered=True
+server   09:37:29  sent application frame type=auth_status, counter=0, mode=secure
+server   09:37:29  received application frame type=login_start, counter=0, mode=secure
+server   09:37:29  login M1 interactive: R=b22fa09e e=81625dfd challenge issued
+server   09:37:29  sent application frame type=login_challenge, counter=1, mode=secure
+server   09:37:29  application receive rejected: Unexpected encrypted frame counter: expected 1, received 0; closing connection
+server   09:37:29  connection from ('127.0.0.1', 43824) rejected: Unexpected encrypted frame counter: expected 1, received 0
+server   09:37:29  server stopped

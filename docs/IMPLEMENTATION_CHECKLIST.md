@@ -1,21 +1,21 @@
 # Implementation checklist
 
 ## First session — everyone
-- [ ] Set the same `GROUP` value in `treasury/config.py`.
-- [ ] Create and activate a virtual environment; install requirements.
-- [ ] Run the baseline server and member in two terminals.
-- [ ] Confirm `runtime/logs/server.log` and `runtime/logs/M1.log` are created.
+- [x] Set the same `GROUP` value in `treasury/config.py`.
+- [x] Create and activate a virtual environment; install requirements.
+- [x] Run the baseline server and member in two terminals.
+- [x] Confirm `runtime/logs/server.log` and `runtime/logs/M1.log` are created.
 - [ ] Initialize a private GitHub repository and ensure every student commits their own work.
 
 ## Milestone 1 — secure channel and login
-- [ ] Founder and program P-256 key generation and private-key storage.
-- [ ] Founder-signed certificates; verify signature, group, expected name and expiry.
-- [ ] Signed ephemeral ECDH handshake; reject invalid/missing signatures.
-- [ ] HKDF-SHA256 directional keys and AES-256-GCM framing with monotonic counters.
-- [ ] Login-secret registration and interactive proof-of-knowledge login.
-- [ ] Signed requests with strictly increasing sequence numbers.
-- [ ] Mandatory A1: implement `--weak unsigned-handshake`; demonstrate the MITM proxy and secure rejection.
-- [ ] Both interactive and non-interactive login are required, regardless of bonus choice.
+- [x] Founder and program P-256 key generation and private-key storage.
+- [x] Founder-signed certificates; verify signature, group, expected name and expiry.
+- [x] Signed ephemeral ECDH handshake; reject invalid/missing signatures.
+- [x] HKDF-SHA256 directional keys and AES-256-GCM framing with monotonic counters.
+- [x] Login-secret registration and interactive proof-of-knowledge login.
+- [x] Signed requests with strictly increasing sequence numbers.
+- [x] Mandatory A1: implement `--weak unsigned-handshake`; demonstrate the MITM proxy and secure rejection.
+- [x] Both interactive and non-interactive login are required, regardless of bonus choice.
 - [ ] Optional: the team plans select A6 in M2; do not add other bonus attacks by default.
 
 ## Milestone 2 — treasury key
@@ -37,7 +37,7 @@
 ## Evaluation and submission
 - [ ] Write test cases for normal behavior, invalid inputs and replay attempts.
 - [ ] For every test, record expected result, actual result, and a short explanation.
-- [ ] Capture the Milestone 1 Wireshark traces listed in the handout.
-- [ ] Keep the logs from each matching run with its capture.
+- [x] Capture the Milestone 1 Wireshark traces listed in the handout.
+- [x] Keep the logs from each matching run with its capture.
 - [ ] README contains exact run commands; design sheet is no more than four pages.
 - [ ] Screen-record each required attack; keep each recording at or below three minutes.

@@ -1,16 +1,16 @@
-server   21:52:23  explicit transport weakness selected: no-encryption
-server   21:52:23  listening for M1 sessions on 127.0.0.1:5050
-server   21:52:23  sent handshake to M1: certificate OK, X=044af08d, Y=04d16621
-server   21:52:23  handshake accepted from M1: GROUP=16001313-16002622-16003651, signature=OK, mode=no-encryption
-server   21:52:23  auth M1: registered=True
-server   21:52:23  sent application frame type=auth_status, counter=None, mode=no-encryption
-server   21:52:23  received application frame type=login_start, counter=None, mode=no-encryption
-server   21:52:24  login M1 interactive: R=5bf06c9d e=f50a55d9 challenge issued
-server   21:52:24  sent application frame type=login_challenge, counter=None, mode=no-encryption
-server   21:52:24  received application frame type=login_response, counter=None, mode=no-encryption
-server   21:52:24  login M1 interactive: R=5bf06c9d e=f50a55d9 z=764a34e7; g^z = R*X^e: OK; decision=accepted
-server   21:52:24  sent application frame type=login_result, counter=None, mode=no-encryption
-server   21:52:24  received application frame type=request, counter=None, mode=no-encryption
-server   21:52:24  request M1 seq 2 spend 50 (pizza): sig=30460221 signature OK, seq 2 > 1, added to ledger (2 entries)
-server   21:52:24  sent application frame type=request_result, counter=None, mode=no-encryption
-server   21:52:24  server stopped
+server   09:37:26  explicit transport weakness selected: no-encryption
+server   09:37:26  listening for M1 sessions on 127.0.0.1:5050
+server   09:37:26  sent handshake to M1: certificate OK, X=04908ed1, Y=04cb2703
+server   09:37:26  handshake accepted from M1: GROUP=16001313-16002622-16003651, signature=OK, mode=no-encryption
+server   09:37:26  auth M1: registered=True
+server   09:37:26  sent application frame type=auth_status, counter=None, mode=no-encryption
+server   09:37:26  received application frame type=login_start, counter=None, mode=no-encryption
+server   09:37:26  login M1 interactive: R=22679524 e=cc4fd832 challenge issued
+server   09:37:26  sent application frame type=login_challenge, counter=None, mode=no-encryption
+server   09:37:26  received application frame type=login_response, counter=None, mode=no-encryption
+server   09:37:26  login M1 interactive: R=22679524 e=cc4fd832 z=4db8fb75; g^z = R*X^e: OK; decision=accepted
+server   09:37:26  sent application frame type=login_result, counter=None, mode=no-encryption
+server   09:37:26  received application frame type=request, counter=None, mode=no-encryption
+server   09:37:26  request M1 seq 2 spend 50 (pizza): sig=30450221 signature OK, seq 2 > 1, added to ledger (2 entries)
+server   09:37:26  sent application frame type=request_result, counter=None, mode=no-encryption
+server   09:37:26  server stopped

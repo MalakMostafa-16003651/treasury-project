@@ -1,11 +1,12 @@
 # Milestone 1 Wireshark captures
 
 Generated from the real programs on the loopback interface, ports 5050 (server)
-and 6000 (Mallory). Open the `.pcap` files in Wireshark (File > Open). Display
-filter: `tcp.port == 5050 || tcp.port == 6000`. Use Analyze > Follow > TCP
-Stream to read a whole conversation. Each folder holds the program logs from the
-same run. (Wireshark opens these the same as `.pcapng`; rename if your
-submission folder expects that extension.)
+and 6000 (Mallory), by `tools/capture_m1.py`. Open the `.pcapng` files in
+Wireshark (File > Open). Display filter: `tcp.port == 5050 || tcp.port == 6000`.
+Use Analyze > Follow > TCP Stream to read a whole conversation. Each folder holds
+the logs of every program from the same run. Each packet is recorded once: the
+loopback interface's duplicate outgoing copy is dropped, so Wireshark shows no
+false retransmissions.
 
 ## 1_plain  (member run with --weak no-encryption)
 Signed handshake, then application frames in clear. Follow the 127.0.0.1:5050
@@ -26,7 +27,7 @@ inside her proxy (mallory.log), so the plaintext is in her log, not on the wire.
 
 ## 6_replayed_frame  (--attack replay-frame, secure channel)
 Mallory relays the signed handshake, then resends one member->server encrypted
-frame. The repeated nonce counter is visible, and the server closes the
+frame. The repeated nonce counter (0, then 0 again) is visible, and the server closes the
 connection (server.log: "Unexpected encrypted frame counter").
 
 ## Not included

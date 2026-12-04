@@ -1,13 +1,13 @@
-M1       21:52:22  sent handshake X=04018f25
-M1       21:52:22  handshake accepted: GROUP=16001313-16002622-16003651, server certificate OK, signature=OK, Y=04da5bf8, mode=secure
-M1       21:52:22  received application frame type=auth_status, counter=0, mode=secure
-M1       21:52:22  sent application frame type=register, counter=0, mode=secure
-M1       21:52:22  received application frame type=register_result, counter=1, mode=secure
-M1       21:52:22  sent application frame type=login_start, counter=1, mode=secure
-M1       21:52:22  received application frame type=login_challenge, counter=2, mode=secure
-M1       21:52:22  sent application frame type=login_response, counter=2, mode=secure
-M1       21:52:22  received application frame type=login_result, counter=3, mode=secure
-M1       21:52:22  login M1 OK using interactive; last accepted sequence=0
-M1       21:52:22  sent application frame type=request, counter=3, mode=secure
-M1       21:52:22  received application frame type=request_result, counter=4, mode=secure
-M1       21:52:22  request seq=1 accepted
+M1       09:37:25  sent handshake X=0417b167
+M1       09:37:25  handshake accepted: GROUP=16001313-16002622-16003651, server certificate OK, signature=OK, Y=04e9c504, mode=secure
+M1       09:37:25  received application frame type=auth_status, counter=0, mode=secure
+M1       09:37:25  sent application frame type=register, counter=0, mode=secure
+M1       09:37:25  received application frame type=register_result, counter=1, mode=secure
+M1       09:37:25  sent application frame type=login_start, counter=1, mode=secure
+M1       09:37:25  received application frame type=login_challenge, counter=2, mode=secure
+M1       09:37:25  sent application frame type=login_response, counter=2, mode=secure
+M1       09:37:25  received application frame type=login_result, counter=3, mode=secure
+M1       09:37:25  login M1 OK using interactive; last accepted sequence=0
+M1       09:37:25  sent application frame type=request, counter=3, mode=secure
+M1       09:37:25  received application frame type=request_result, counter=4, mode=secure
+M1       09:37:25  request seq=1 accepted
