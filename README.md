@@ -219,6 +219,38 @@ and closes. Both checks are in `channel.SecureChannel.decrypt`. `--frame-index`
 chooses which member->server frame to hit (default 3, the first encrypted frame
 after the two handshake frames).
 
+## M2 vault opening (server side)
+
+The server verifies the founder's vault package and combines the members'
+decryption shares. It starts as usual. It loads and checks
+`runtime/public/vault/commitments.json` and `vault.json` when it starts, or
+on the first vault message if the founder sets up later:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server
+```
+
+The log shows `vault package verified: founder signatures OK, GROUP OK, t=3 n=5`.
+A member starts an opening with an M1 signed request (`op` `open_vault`). Each
+agreeing member then sends `d_i` with its proof. The server logs both proof
+equations for every share and counts only shares that pass. At `t` shares it
+logs the Lagrange coefficients and `vault OPENED with S={...}`, with the file's
+SHA-256. It writes the file to `runtime/data/server/opened_vault.bin`. Two
+subsets opening the same file show the same SHA-256.
+
+Attack A5 (`--weak no-proof`) turns off only the server's proof check:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.server --weak no-proof
+```
+
+With M3 sending `d_3 * g`, the weak run ends in `vault did NOT open ... nobody
+can tell which share was wrong`. The secure run logs `c1^z = T2*d_i^e: FAILED`
+for M3, rejects and excludes it, and opens with another member. The check is
+`opening.check_decryption_proof`. Message formats, the founder package and
+the threshold API are in `docs/M2_INTERFACES.md`. Founder setup and the
+member commands come with Lama's and Kiki's M2 parts.
+
 ## Wireshark captures — making each one
 
 On Windows install Npcap with loopback support and capture on the "Adapter for
