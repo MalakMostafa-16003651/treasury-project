@@ -3,8 +3,8 @@
 M1 now has owner key setup, founder-signed certificates, a signed encrypted
 channel, both login methods, signed requests, the server ledger and the
 mandatory A1 man-in-the-middle demonstration, plus the replayed/changed frame
-and bad-certificate demos. The M1 Wireshark captures are in `captures/`. Still
-to do before submission: the A1 screen recording and the final design sheet.
+and bad-certificate demos. The M1 Wireshark captures are in `captures/`. The M1
+design sheet is `docs/DESIGN_SHEET_M1.md`. Still to do: the A1 screen recording.
 
 GROUP: `16001313-16002622-16003651`
 
@@ -291,6 +291,6 @@ come from the verified Session, never an application claim.
 
 Reference captures are in `captures/` (each with its run logs; see
 `captures/CAPTURES_README.md`), and `sudo python3 tools/capture_m1.py . <out_dir>`
-regenerates them on Linux as `.pcapng` files. See "Wireshark captures" above for how to make each one. The final design
-sheet and the live screen recordings remain submission work. Review any
+regenerates them on Linux as `.pcapng` files. See "Wireshark captures" above for how to make each one. The M1 design
+sheet is `docs/DESIGN_SHEET_M1.md`; the screen recordings remain submission work. Review any
 capture/log evidence before publishing it.
