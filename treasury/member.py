@@ -1,12 +1,26 @@
-"""Member-owned setup, signed channel and both M1 login methods."""
-import argparse
+"""Member-owned setup, signed channel, both M1 login methods and M2 opening.
 
-from . import channel, login, requests, role_files
+Milestone 2 adds the member (consent) side of opening the vault: ``--open-vault``
+starts an opening with an M1 signed request and contributes this member's own
+decryption share; ``--contribute`` adds this member's share to an opening that
+is already in progress. Both read only this member's private share file and
+produce a verifiable decryption share (treasury.opening.make_decryption_share).
+"""
+import argparse
+import re
+
+from . import channel, login, opening, requests, role_files, sharing, vault_opening
 from .config import GROUP, HOST, MEMBER_NAMES, SERVER_PORT, validate_group
 from .framing import ProtocolError
-from .group_params import G, P, Q
+from .group_params import G, P, Q, valid_group_element
 from .logging_utils import get_logger
 from .network import open_member_session, send_and_receive
+
+_TRANSPORT_WEAK = ("unsigned-handshake", "no-encryption")
+_VAULT_WEAK = ("no-proof",)
+_HEX = re.compile(r"0|[1-9a-f][0-9a-f]*")
+_ID = re.compile(r"[0-9a-f]{64}")
+_OPENING_ID = re.compile(r"[0-9a-f]{16}")
 
 
 def _reply(session, kind):
@@ -30,6 +44,16 @@ def _challenge(message, key):
         raise ProtocolError("Server challenge/nonce has an invalid encoding or range") from exc
     if format(value, "x") != encoded or not 0 <= value < (1 << 128):
         raise ProtocolError("Server challenge/nonce has an invalid encoding or range")
+    return value
+
+
+def _group_element(encoded):
+    """Parse a minimal-hex integer from the wire and require a subgroup element."""
+    if not isinstance(encoded, str) or not _HEX.fullmatch(encoded):
+        raise ProtocolError("Malformed group element on the wire")
+    value = int(encoded, 16)
+    if not valid_group_element(value):
+        raise ProtocolError("Server sent a value outside the order-q subgroup")
     return value
 
 
@@ -62,29 +86,168 @@ def authenticate(session, name, mode, log):
     return result["last_seq"]
 
 
+# --- Milestone 2: the member (consent) side of opening the vault ---
+
+def fetch_vault(session, founder_public_key, log):
+    """Ask the server for the vault; verify the founder's commitments locally.
+
+    Returns a dict with t, n, the public commitments, c_1, c_2, the vault_id and
+    the active opening (or None). The member never trusts an h_i sent to it: it
+    verifies the founder signature on the commitments and recomputes each h_i.
+    It also checks vault_id == ciphertext_id(c_1, c_2), so the id it later signs
+    names exactly these ciphertext values.
+    """
+    channel.send_message(session, {"type": "vault_info"})
+    info = _reply(session, "vault_info")
+    try:
+        t, n, commitments = vault_opening.verify_commitment_package(
+            info.get("commitments"), founder_public_key)
+    except vault_opening.VaultSetupError as exc:
+        raise ProtocolError(f"Founder commitments did not verify: {exc}") from exc
+    vault = info.get("vault")
+    if not isinstance(vault, dict) or set(vault) != {"vault_id", "c1", "c2"}:
+        raise ProtocolError("Malformed vault block in vault_info")
+    c1, c2 = _group_element(vault["c1"]), _group_element(vault["c2"])
+    vault_id = vault["vault_id"]
+    if not (isinstance(vault_id, str) and _ID.fullmatch(vault_id)):
+        raise ProtocolError("Malformed vault_id")
+    if vault_opening.ciphertext_id(c1, c2) != vault_id:
+        raise ProtocolError("vault_id does not match (c1, c2); refusing to consent to it")
+    opening_summary = info.get("opening")
+    log.info("vault info: founder commitments verified (t=%d, n=%d), vault_id=%s, c1=%s; "
+             "opening in progress: %s", t, n, vault_id[:8], format(c1, "x")[:8],
+             "none" if opening_summary is None
+             else opening_summary.get("opening_id", "?")[:8])
+    return {"t": t, "n": n, "commitments": commitments, "c1": c1, "c2": c2,
+            "vault_id": vault_id, "opening": opening_summary}
+
+
+def _check_own_share(name, index, share, commitments, log):
+    """The handout's share check g^(s_i) == h_i, run by the member itself.
+
+    h_i comes from the founder's public commitments (sharing.verification_key).
+    A mismatch means the share this member holds does not fit the commitments:
+    the member refuses to take part. (The signed-complaint message to the
+    server is Lama's A6 flow; here the member refuses locally and logs it.)
+    """
+    h_i = sharing.verification_key(index, commitments, P, Q)
+    if pow(G, share, P) != h_i:
+        log.warning("share check FAILED for %s (index %d): g^s_i != h_i; refusing to "
+                    "contribute a decryption share", name, index)
+        raise ValueError("local share does not match the founder's commitments")
+    log.info("share check OK for %s (index %d): g^s_i == h_i = %s", name, index,
+             format(h_i, "x")[:8])
+    return h_i
+
+
+def start_opening(session, name, private, vault, seq, log):
+    """Send the M1 signed open_vault request; return the opening_id."""
+    body = {"vault_id": vault["vault_id"]}
+    request = requests.sign_request(private, GROUP, name, seq, "open_vault", body)
+    channel.send_message(session, {"type": "request", **request})
+    started = _reply(session, "open_started")
+    opening_id = started.get("opening_id")
+    if not (isinstance(opening_id, str) and _OPENING_ID.fullmatch(opening_id)) \
+            or started.get("seq") != seq or started.get("vault_id") != vault["vault_id"]:
+        raise ProtocolError("Malformed open_started reply")
+    log.info("opening %s started by %s (seq %d) over vault_id=%s", opening_id[:8], name,
+             seq, vault["vault_id"][:8])
+    return opening_id
+
+
+def contribute_share(session, name, index, share, vault, opening_id, *, vault_weak,
+                     cheat, log):
+    """Send this member's decryption share (with its proof unless --weak no-proof)."""
+    c1, commitments = vault["c1"], vault["commitments"]
+    forged = (pow(c1, share, P) * G) % P if cheat else None
+    d_i, proof = opening.make_decryption_share(share, index, c1, commitments, d_i=forged)
+    message = {"type": "decryption_share", "opening_id": opening_id, "d": format(d_i, "x")}
+    if vault_weak == "no-proof":
+        log.warning("--weak no-proof: sending d_%d with NO proof (attack A5 setup)", index)
+    else:
+        message["proof"] = {key: format(value, "x") for key, value in proof.items()}
+    if cheat:
+        log.warning("A5 cheat: %s sends d_%d * g instead of the honest d_%d", name, index, index)
+    channel.send_message(session, message)
+    result = _reply(session, "share_result")
+    status = result.get("status")
+    extra = ", ".join(f"{k}={v}" for k, v in result.items()
+                      if k not in ("type", "opening_id", "status"))
+    log.info("decryption share from %s: server status=%s%s", name, status,
+             f" ({extra})" if extra else "")
+    return result
+
+
+def run_vault(session, args, private, founder, name, last_seq, log):
+    """Open-vault or contribute flow after a successful login."""
+    vault = fetch_vault(session, founder, log)
+    index, share = role_files.load_share(name)
+    if index > vault["n"]:
+        raise ValueError(f"{name} holds no share for this vault (n={vault['n']})")
+    _check_own_share(name, index, share, vault["commitments"], log)
+    if args.open_vault:
+        seq = args.seq if args.seq is not None else max(role_files.next_sequence(name),
+                                                        last_seq + 1)
+        opening_id = start_opening(session, name, private, vault, seq, log)
+        role_files.save_next_sequence(name, seq + 1)
+    else:  # --contribute to an opening already in progress
+        active = vault["opening"]
+        if not isinstance(active, dict) or "opening_id" not in active:
+            raise ValueError("no opening is in progress; a member must run --open-vault first")
+        opening_id = active["opening_id"]
+    result = contribute_share(session, name, index, share, vault, opening_id,
+                              vault_weak=args.vault_weak, cheat=args.cheat, log=log)
+    status = result.get("status")
+    if status == "opened":
+        log.info("vault OPENED: %d members, sha256=%s", len(result.get("members", [])),
+                 str(result.get("sha256"))[:16])
+    elif status == "failed":
+        log.info("vault did NOT open with this set of shares")
+    else:
+        log.info("share accepted (%s of %s collected); more members must contribute",
+                 result.get("accepted"), result.get("t"))
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Treasury M1 member")
+    parser = argparse.ArgumentParser(description="Treasury member (M1 login/requests, M2 opening)")
     parser.add_argument("--name", choices=MEMBER_NAMES, default="M1")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--port", type=int, default=SERVER_PORT)
-    parser.add_argument("--weak", choices=["unsigned-handshake", "no-encryption"])
+    parser.add_argument("--weak", choices=_TRANSPORT_WEAK + _VAULT_WEAK)
     parser.add_argument("--login", choices=["interactive", "noninteractive"], default="interactive")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--init-key", action="store_true")
     mode.add_argument("--baseline", action="store_true")
-    mode.add_argument("--login-only", action="store_true", help="stop after login; no spending request")
+    mode.add_argument("--login-only", action="store_true", help="stop after login; no request")
+    mode.add_argument("--open-vault", action="store_true",
+                      help="M2: start an opening (signed request) and contribute this member's share")
+    mode.add_argument("--contribute", action="store_true",
+                      help="M2: contribute this member's share to the opening in progress")
+    parser.add_argument("--cheat", action="store_true",
+                        help="A5: send d_i * g instead of the honest share (cheating member)")
     parser.add_argument("--op", default="spend")
     parser.add_argument("--amount", type=int, default=50)
     parser.add_argument("--reason", default="pizza")
     parser.add_argument("--seq", type=int)
     args = parser.parse_args()
     validate_group()
-    if not 1 <= args.port <= 65535 or args.amount <= 0 or not args.reason.strip():
-        parser.error("require a valid port, positive amount and nonempty reason")
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    if args.op == "spend" and not (args.open_vault or args.contribute) and (
+            args.amount <= 0 or not args.reason.strip()):
+        parser.error("a spend request needs a positive amount and a nonempty reason")
     if args.seq is not None and args.seq < 1:
         parser.error("sequence must be positive")
     if args.baseline and args.weak:
         parser.error("--baseline cannot be combined with a protocol weakness")
+    if args.cheat and not (args.open_vault or args.contribute):
+        parser.error("--cheat only applies to --open-vault or --contribute")
+    # The no-proof weakness is a vault weakness: it changes the decryption-share
+    # message, not the handshake. Keep the transport secure in that case.
+    args.vault_weak = args.weak if args.weak in _VAULT_WEAK else None
+    transport_weak = args.weak if args.weak in _TRANSPORT_WEAK else None
+    if args.vault_weak and not (args.open_vault or args.contribute):
+        parser.error("--weak no-proof only applies to --open-vault or --contribute")
     log = get_logger(args.name)
     session = None
     try:
@@ -98,10 +261,13 @@ def main():
             return
         private, certificate, founder = role_files.load_identity(args.name)
         session = open_member_session(args.host, args.port, args.name, private, certificate,
-                                      founder, weak=args.weak)
+                                      founder, weak=transport_weak)
         last_seq = authenticate(session, args.name, args.login, log)
         if args.login_only:
             log.info("login-only check complete; no request submitted")
+            return
+        if args.open_vault or args.contribute:
+            run_vault(session, args, private, founder, args.name, last_seq, log)
             return
         seq = args.seq if args.seq is not None else max(role_files.next_sequence(args.name), last_seq + 1)
         try:
