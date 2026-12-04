@@ -1,10 +1,10 @@
 # Usage (Linux, root, loopback): python3 tools/capture_m1.py <repo_root> <out_dir>
-# Produces 1_plain, 2_secure, 3_A1_mitm, 6_replayed_frame, each with logs.
+# Writes pcapng files. Produces 1_plain, 2_secure, 3_A1_mitm, 6_replayed_frame, each with logs.
 # On Windows, capture the same runs live with Wireshark + Npcap instead.
 """Generate the Milestone 1 Wireshark captures from the real programs on lo.
 
 Captures loopback TCP on ports 5050 and 6000 with a raw AF_PACKET socket and
-writes classic pcap files (LINKTYPE_ETHERNET) that Wireshark opens directly.
+writes pcapng files (LINKTYPE_ETHERNET) that Wireshark opens directly.
 Each capture goes in its own folder with the program logs from the same run.
 """
 import os, shutil, signal, socket, struct, subprocess, sys, threading, time
@@ -30,19 +30,30 @@ class Sniffer:
         return sp in PORTS or dp in PORTS
     def _run(self):
         while not self.stop:
-            try: d = self.s.recv(65535)
+            try: d, addr = self.s.recvfrom(65535)
             except socket.timeout: continue
             ts = time.time()
+            # On lo every packet is seen twice (outgoing and incoming); keep one
+            # copy, or Wireshark shows each segment as a false retransmission.
+            if addr[2] == socket.PACKET_OUTGOING: continue
             if self._keep(d): self.pkts.append((ts, d))
     def __enter__(self): self.t.start(); time.sleep(0.3); return self
     def __exit__(self, *a):
         time.sleep(0.4); self.stop = True; self.t.join(); self.s.close()
     def write(self, path):
+        """Write a pcapng file: one section header, one Ethernet interface, one
+        enhanced packet block per frame (timestamps in microseconds)."""
         with open(path, "wb") as f:
-            f.write(struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))
+            f.write(struct.pack("<IIIHHqI", 0x0A0D0D0A, 28, 0x1A2B3C4D, 1, 0, -1, 28))
+            f.write(struct.pack("<IIHHII", 0x00000001, 20, 1, 0, 65535, 20))
             for ts, d in self.pkts:
-                sec = int(ts); usec = int((ts - sec) * 1_000_000)
-                f.write(struct.pack("<IIII", sec, usec, len(d), len(d))); f.write(d)
+                usec = int(ts * 1_000_000)
+                pad = (-len(d)) % 4
+                total = 32 + len(d) + pad
+                f.write(struct.pack("<IIIIIII", 0x00000006, total, 0, usec >> 32,
+                                    usec & 0xFFFFFFFF, len(d), len(d)))
+                f.write(d + b"\x00" * pad)
+                f.write(struct.pack("<I", total))
 
 
 def wait_log(log_path, marker, timeout=10):
@@ -105,7 +116,7 @@ def capture_secure():
         assert wait_log(logs_dir() / "server.log", "listening for M1 sessions")
         run("treasury.member", "--name", "M1", "--port", "5050", "--login", "interactive")
         stop(srv)
-    d = save("2_secure"); sniff.write(d / "2_secure.pcap")
+    d = save("2_secure"); sniff.write(d / "2_secure.pcapng")
     print("2_secure:", len(sniff.pkts), "packets")
 
 
@@ -117,7 +128,7 @@ def capture_plain():
         run("treasury.member", "--name", "M1", "--port", "5050", "--weak", "no-encryption",
             "--login", "interactive")
         stop(srv)
-    d = save("1_plain"); sniff.write(d / "1_plain.pcap")
+    d = save("1_plain"); sniff.write(d / "1_plain.pcapng")
     print("1_plain:", len(sniff.pkts), "packets")
 
 
@@ -132,7 +143,7 @@ def capture_a1():
         run("treasury.member", "--name", "M1", "--port", "6000", "--weak", "unsigned-handshake",
             "--login", "interactive")
         stop(mal); stop(srv)
-    d = save("3_A1_mitm"); sniff.write(d / "3_A1_mitm.pcap")
+    d = save("3_A1_mitm"); sniff.write(d / "3_A1_mitm.pcapng")
     print("3_A1_mitm:", len(sniff.pkts), "packets")
 
 
@@ -146,7 +157,7 @@ def capture_replay():
         assert wait_log(logs_dir() / "mallory.log", "proxy listening")
         run("treasury.member", "--name", "M1", "--port", "6000", "--login", "interactive")
         stop(mal); stop(srv)
-    d = save("6_replayed_frame"); sniff.write(d / "6_replayed_frame.pcap")
+    d = save("6_replayed_frame"); sniff.write(d / "6_replayed_frame.pcapng")
     print("6_replayed_frame:", len(sniff.pkts), "packets")
 
 

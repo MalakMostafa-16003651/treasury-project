@@ -1,11 +1,11 @@
-M1       21:52:23  sent handshake X=044af08d
-M1       21:52:23  handshake accepted: GROUP=16001313-16002622-16003651, server certificate OK, signature=OK, Y=04d16621, mode=no-encryption
-M1       21:52:23  received application frame type=auth_status, counter=None, mode=no-encryption
-M1       21:52:23  sent application frame type=login_start, counter=None, mode=no-encryption
-M1       21:52:24  received application frame type=login_challenge, counter=None, mode=no-encryption
-M1       21:52:24  sent application frame type=login_response, counter=None, mode=no-encryption
-M1       21:52:24  received application frame type=login_result, counter=None, mode=no-encryption
-M1       21:52:24  login M1 OK using interactive; last accepted sequence=1
-M1       21:52:24  sent application frame type=request, counter=None, mode=no-encryption
-M1       21:52:24  received application frame type=request_result, counter=None, mode=no-encryption
-M1       21:52:24  request seq=2 accepted
+M1       09:37:26  sent handshake X=04908ed1
+M1       09:37:26  handshake accepted: GROUP=16001313-16002622-16003651, server certificate OK, signature=OK, Y=04cb2703, mode=no-encryption
+M1       09:37:26  received application frame type=auth_status, counter=None, mode=no-encryption
+M1       09:37:26  sent application frame type=login_start, counter=None, mode=no-encryption
+M1       09:37:26  received application frame type=login_challenge, counter=None, mode=no-encryption
+M1       09:37:26  sent application frame type=login_response, counter=None, mode=no-encryption
+M1       09:37:26  received application frame type=login_result, counter=None, mode=no-encryption
+M1       09:37:26  login M1 OK using interactive; last accepted sequence=1
+M1       09:37:26  sent application frame type=request, counter=None, mode=no-encryption
+M1       09:37:26  received application frame type=request_result, counter=None, mode=no-encryption
+M1       09:37:26  request seq=2 accepted
