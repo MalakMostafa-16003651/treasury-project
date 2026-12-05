@@ -184,6 +184,41 @@ def _lama_decrypt_file(m: int, file: dict) -> bytes:
 
 # --- Opening state ---
 
+def judge_share(info, name: str, i: int, c1: int, h_i: int, d_i: int, proof: dict | None,
+                counted: int, t: int) -> str | None:
+    """Check both proof equations for one decryption share and log the verdict.
+
+    Shared by the M2 vault opening and the M3 tally, so both use exactly the
+    same check and the same log line. ``info`` is a logger-style function,
+    ``counted`` the number of shares already accepted. Returns None when the
+    share passes, otherwise the reason it was rejected.
+    """
+    checks = None if proof is None else check_decryption_proof(i, c1, h_i, d_i, proof, P, Q, G)
+    if checks is None:
+        info("decryption share from %s (i=%d): d=%s missing or malformed proof, rejected "
+             "(not counted, %d/%d)", name, i, _short(d_i), counted, t)
+        return "missing or malformed proof"
+    verdict = checks["first"] and checks["second"]
+    info("decryption share from %s (i=%d): d=%s h_i=%s T1=%s T2=%s e=%s z=%s; "
+         "g^z = T1*h_i^e: %s; c1^z = T2*d_i^e: %s; %s (%d/%d)",
+         name, i, _short(d_i), _short(h_i), _short(proof["T1"]), _short(proof["T2"]),
+         _short(checks["e"]), _short(proof["z"]),
+         "OK" if checks["first"] else "FAILED", "OK" if checks["second"] else "FAILED",
+         "accepted" if verdict else "proof FAILED, rejected (not counted)",
+         counted + 1 if verdict else counted, t)
+    return None if verdict else "decryption proof failed"
+
+
+def member_index(name: str, n: int) -> int:
+    """M3 -> 3. Only members 1..n hold a share of the vault key."""
+    if name not in MEMBER_NAMES:
+        raise OpeningRejected("not_member", f"{name} is not a member")
+    index = MEMBER_NAMES.index(name) + 1
+    if index > n:
+        raise OpeningRejected("not_member", f"{name} holds no share when n={n}")
+    return index
+
+
 class VaultOpener:
     """One server's opening state for one verified vault.
 
@@ -215,12 +250,7 @@ class VaultOpener:
 
     def member_index(self, name: str) -> int:
         """M3 -> 3. Only members 1..n of this vault hold a share."""
-        if name not in MEMBER_NAMES:
-            raise OpeningRejected("not_member", f"{name} is not a member")
-        index = MEMBER_NAMES.index(name) + 1
-        if index > self.vault.n:
-            raise OpeningRejected("not_member", f"{name} holds no share when n={self.vault.n}")
-        return index
+        return member_index(name, self.vault.n)
 
     def record_complaint(self, name: str, seq: int) -> int:
         """Log a member's signed complaint (already verified and in the ledger)."""
@@ -280,26 +310,10 @@ class VaultOpener:
                        "(--weak no-proof), counted (%d/%d)", name, i, _short(d_i),
                        count + 1, self.vault.t)
         else:
-            checks = None if proof is None else check_decryption_proof(
-                i, c1, h_i, d_i, proof, P, Q, G)
-            if checks is None:
+            reason = judge_share(self._info, name, i, c1, h_i, d_i, proof, count, self.vault.t)
+            if reason is not None:
                 self.opening["rejected"].append(name)
-                self._info("decryption share from %s (i=%d): d=%s missing or malformed "
-                           "proof, rejected (not counted, %d/%d)", name, i, _short(d_i),
-                           count, self.vault.t)
-                raise OpeningRejected("invalid_proof", "missing or malformed proof")
-            verdict = checks["first"] and checks["second"]
-            self._info("decryption share from %s (i=%d): d=%s h_i=%s T1=%s T2=%s e=%s z=%s; "
-                       "g^z = T1*h_i^e: %s; c1^z = T2*d_i^e: %s; %s (%d/%d)",
-                       name, i, _short(d_i), _short(h_i), _short(proof["T1"]),
-                       _short(proof["T2"]), _short(checks["e"]), _short(proof["z"]),
-                       "OK" if checks["first"] else "FAILED",
-                       "OK" if checks["second"] else "FAILED",
-                       "accepted" if verdict else "proof FAILED, rejected (not counted)",
-                       count + 1 if verdict else count, self.vault.t)
-            if not verdict:
-                self.opening["rejected"].append(name)
-                raise OpeningRejected("invalid_proof", "decryption proof failed")
+                raise OpeningRejected("invalid_proof", reason)
         self.opening["shares"][i] = d_i
         if len(self.opening["shares"]) < self.vault.t:
             return {"status": "accepted", "accepted": len(self.opening["shares"]),
@@ -416,7 +430,7 @@ def handle_complaint(session, message: dict, state, opener: VaultOpener) -> None
                                    "vault_id": opener.vault.vault_id})
 
 
-def _parse_proof(value) -> dict | None:
+def parse_proof(value) -> dict | None:
     if not isinstance(value, dict) or set(value) != {"T1", "T2", "z"}:
         return None
     parsed = {key: _hex_int(value[key]) for key in ("T1", "T2", "z")}
@@ -438,7 +452,7 @@ def handle_decryption_share(session, message: dict, opener: VaultOpener) -> None
     d_i = _hex_int(message["d"])
     proof = None
     if "proof" in message:
-        proof = _parse_proof(message["proof"])
+        proof = parse_proof(message["proof"])
         if proof is None:
             _send_error(session, "bad_request", "malformed proof")
             return
