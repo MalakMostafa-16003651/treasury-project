@@ -31,7 +31,7 @@ from .group_params import P, valid_group_element
 _REQUEST_FIELDS = {"op", "seq", "body", "sig"}
 _NONCE_LIMIT = 1 << 128
 _MAX_REASON_CHARS = 200
-SUPPORTED_OPS = ("spend", "open_vault", "share_complaint")
+SUPPORTED_OPS = ("spend", "open_vault", "share_complaint", "close_vote")
 
 
 class RequestRejected(Exception):
@@ -102,6 +102,13 @@ def validate_operation(op, body) -> None:
                 isinstance(vault_id, str) and len(vault_id) == 64
                 and all(ch in "0123456789abcdef" for ch in vault_id)):
             raise RequestRejected("bad_request", f"{op} body must be {{vault_id: 64 hex}}")
+        return
+    if op == "close_vote":
+        # M3: body names the vote to close (a positive integer vote number).
+        number = body.get("vote_number") if isinstance(body, dict) else None
+        if (set(body) if isinstance(body, dict) else None) != {"vote_number"} or not (
+                _is_int(number) and number >= 1):
+            raise RequestRejected("bad_request", "close_vote body must be {vote_number: int>=1}")
         return
     if not isinstance(body, dict) or set(body) != {"amount", "reason"}:
         raise RequestRejected("bad_request", "spend body must have exactly amount and reason")

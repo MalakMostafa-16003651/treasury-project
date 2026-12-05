@@ -14,6 +14,19 @@ complaint. The M2 design sheet is `docs/DESIGN_SHEET_M2.md`. Still to do: the
 A5 and A6 screen recordings. See "Opening the vault (Milestone 2)" and "Bonus
 attack A6" below, and `docs/M2_A5_SCRIPT.md`.
 
+Milestone 3 (private spending vote) adds the homomorphic ElGamal tally: a
+member's signed spending request opens a vote, each member casts a signed
+encrypted ballot, and on close the server multiplies the ballots and lets any
+three members decrypt only the aggregate with the M2 proof to recover the yes
+count. The tally interfaces and server aggregation (Malak) and the vote
+lifecycle, routing and member tally flow (Kenzy) are implemented and tested;
+the member voting client `member --vote` (Lama) is still to be merged, so the
+full flow is exercised by `tests/test_m3_vote.py` and `python -m tools.demo_vote`.
+Milestone 3 has no mandatory attack and the team's one counted bonus is A6
+(M2), so A7 is not implemented. See "M3 tally (server side, Malak)" and "M3
+vote workflow and member tally (Kiki)" below, `docs/M3_INTERFACES.md` and
+`docs/M3_VOTE_SCRIPT.md`.
+
 GROUP: `16001313-16002622-16003651`
 
 ## Install
@@ -383,8 +396,7 @@ in M2, with proofs. The server finds `T` (yes votes) by trying `0..k` ballots,
 and the spending request passes iff `T >= 3`. The code is `treasury/tally.py`.
 Ballot format, vote workflow and messages are in `docs/M3_INTERFACES.md`.
 
-Until the ballot (Lama) and the vote workflow (Kiki) are merged, check the
-tally with the real founder setup and the real server-side code:
+To check the tally on its own with the real founder setup and server-side code:
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.demo_tally
@@ -395,6 +407,39 @@ The server log shows `tally for vote 1 frozen: 5 ballots ... no ballot is
 decrypted`, each share's two proof equations, and
 `TALLY for vote 1: ... T=3 yes, 2 no of 5 ballots; spending request PASSES`.
 No individual vote appears in the log.
+
+## M3 vote workflow and member tally (Kiki)
+
+A member's signed spending request opens a vote with a fresh number (reply
+`request_result` carries `vote_number`); one vote is open at a time. Each
+member casts one signed ballot; the vote closes when all members have voted or
+a member sends a signed `close_vote` request, and the closed ballots are frozen
+into the tally above. Then three members open only the total.
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --amount 500 --reason speakers  # opens the vote
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --vote yes      # Lama's ballot client
+# ... M2..M5 --vote ...
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --close-vote     # if not everyone voted
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --tally
+.\.venv\Scripts\python.exe -m treasury.member --name M3 --tally
+.\.venv\Scripts\python.exe -m treasury.member --name M5 --tally          # 3rd share -> T, pass/reject
+```
+
+`--close-vote` and `--tally` are Kiki's part; `--vote yes/no` (the ballot
+client) is Lama's and is still to be merged. `--tally` recomputes the aggregate
+from the ballots the server lists and sends `d_i = C1^(s_i)` with the M2 proof,
+so a share opens only the total. The four-step script, the integrated demo and
+the "no vote in the clear" check are in `docs/M3_VOTE_SCRIPT.md`:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.demo_vote                      # full vote end to end
+.\.venv\Scripts\python.exe -m tools.demo_vote --votes 0 1 0 0 0    # 1 yes: rejected
+```
+
+Milestone 3 has no mandatory attack; the selected bonus is A6, so the
+unsigned-ballots bonus A7 is not implemented. Ordinary ballot tampering is
+still rejected by the signature check (`tests/test_m3_vote.py`).
 
 ## Wireshark captures — making each one
 
