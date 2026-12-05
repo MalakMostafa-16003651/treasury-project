@@ -13,9 +13,13 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from .config import GROUP
 from .group_params import P
 
-_HKDF_INFO = b"treasury-vault-file-key"
+# GROUP enters this key derivation like every other one (Overview: "GROUP
+# appears in ... every key derivation"), in the same style as the M1 channel
+# info "ICS505|" + GROUP + "|channel|".
+_HKDF_INFO = f"ICS505|{GROUP}|vault-file".encode("utf-8")
 _KEY_LENGTH = 32
 _NONCE_LENGTH = 12
 _M_BYTE_LENGTH = (P.bit_length() + 7) // 8
@@ -26,7 +30,8 @@ def _is_int(value: object) -> bool:
 
 
 def _file_key(m: int) -> bytes:
-    """HKDF-SHA256(m's fixed-width big-endian bytes) -> a 32-byte AES key."""
+    """HKDF-SHA256(m as 256 big-endian bytes, no salt, info = "ICS505|GROUP|vault-file")
+    -> a 32-byte AES-256 key."""
     if not _is_int(m) or not 0 < m < P:
         raise ValueError("m must be an integer in 1..P-1")
     return HKDF(algorithm=hashes.SHA256(), length=_KEY_LENGTH, salt=None,

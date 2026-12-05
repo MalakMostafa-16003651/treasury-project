@@ -10,30 +10,26 @@ Overview asks for, with the real program logic and real server decision logs:
   4. secure version: M3's proof fails, the server rejects M3 and opens the vault
      with a replacement member.
 
-It drives Kiki's real member side (treasury.opening.make_decryption_share) and
-Malak's real server side (treasury.vault_opening.VaultOpener), so the proof
-checks, combining and logs are the production ones. Only Lama's founder setup
-and file format are stood in for locally (tests/m2_fixtures.py), because the
-founder's on-disk vault package and treasury.vault are not merged yet; the
-server's opening decisions you see here are exactly the real ones.
+It drives Kiki's real member side (treasury.opening.make_decryption_share),
+Malak's real server side (treasury.vault_opening.VaultOpener) and Lama's real
+founder setup and vault file (tools.m2_setup runs founder.setup_vault in a
+temporary directory), so the proof checks, combining and logs are the
+production ones.
 
     python -m tools.demo_a5            # interactive, pauses between steps
     python -m tools.demo_a5 --auto     # no pauses (self-check)
 
-The live, separate-terminal version (once Lama's founder M2 setup and
-treasury.vault are merged) is in docs/M2_A5_SCRIPT.md and the README.
+The live, separate-terminal version is in docs/M2_A5_SCRIPT.md and the README.
 """
 import argparse
 import logging
 from pathlib import Path
 import sys
-import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-sys.path.insert(0, str(REPO / "tests"))
 
-from m2_fixtures import decrypt_file, make_vault  # noqa: E402  (local demo double for Lama)
+from tools.m2_setup import real_vault  # noqa: E402
 
 from treasury import vault_opening  # noqa: E402
 from treasury.group_params import G, P  # noqa: E402
@@ -92,13 +88,13 @@ def weak_run(auto):
     pause(auto, "Press Enter to run the WEAK version (no proofs)")
 
     banner("STEP 2 - Weak run: M1, M3 (cheating), M5, no proofs")
-    vault, shares, _ = make_vault(3, 5)
-    opener = vault_opening.VaultOpener(vault, weak="no-proof", decrypt_file=decrypt_file,
-                                       logger=server_logger(), output_path=None)
-    opener.start("M1", 1)
-    submit(opener, vault, shares, 1, with_proof=False)
-    submit(opener, vault, shares, 3, cheat=True, with_proof=False)
-    result = submit(opener, vault, shares, 5, with_proof=False)
+    with real_vault(3, 5) as (vault, shares, _, _):
+        opener = vault_opening.VaultOpener(vault, weak="no-proof", logger=server_logger(),
+                                           output_path=None)
+        opener.start("M1", 1)
+        submit(opener, vault, shares, 1, with_proof=False)
+        submit(opener, vault, shares, 3, cheat=True, with_proof=False)
+        result = submit(opener, vault, shares, 5, with_proof=False)
 
     banner("STEP 3 - The damage")
     print(f"   result: {result['status']}  (the vault did NOT open)")
@@ -110,11 +106,8 @@ def weak_run(auto):
 
 def secure_run(auto):
     banner("STEP 4 - Secure version: the proof catches M3, the vault opens with M4")
-    vault, shares, plaintext = make_vault(3, 5)
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "opened.bin"
-        opener = vault_opening.VaultOpener(vault, decrypt_file=decrypt_file,
-                                           logger=server_logger(), output_path=out)
+    with real_vault(3, 5) as (vault, shares, plaintext, out):
+        opener = vault_opening.VaultOpener(vault, logger=server_logger(), output_path=out)
         opener.start("M1", 1)
         submit(opener, vault, shares, 1)
         print("   M3 tries the same cheat, but now it must prove it:")

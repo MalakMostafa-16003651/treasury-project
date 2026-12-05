@@ -89,10 +89,11 @@ class Harness:
     def _recv(self, session):
         return self.inbox.pop(0) if self.inbox else None
 
-    def run(self, name, *, open_vault=False, contribute=False, weak=None, cheat=False):
+    def run(self, name, *, open_vault=False, contribute=False, check_share=False,
+            weak=None, cheat=False):
         session = self.member_session(name)
         args = SimpleNamespace(open_vault=open_vault, contribute=contribute,
-                               vault_weak=weak, cheat=cheat, seq=None)
+                               check_share=check_share, vault_weak=weak, cheat=cheat, seq=None)
         member.run_vault(session, args, self.keys[name][0], self.founder_public, name, 0, self.log)
         return self.last_reply
 
@@ -154,6 +155,55 @@ class ShareCheckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             h.run("M2", open_vault=True)
         self.assertIsNone(h.opener.summary())      # no opening was even started
+        self.assertEqual(h.state.ledger()[-1]["op"], "share_complaint")
+
+    def test_check_share_with_a_good_share_sends_nothing(self):
+        h = Harness(self)
+        h.run("M4", check_share=True)
+        self.assertEqual(h.state.ledger(), [])
+        self.assertEqual(h.opener.complaints, {})
+
+
+class A6AttackTests(unittest.TestCase):
+    """A6, the dishonest founder: M4's share is f(4) + 1."""
+
+    def bad_m4(self):
+        h = Harness(self)
+        h.shares[4] = (h.shares[4] + 1) % Q
+        return h
+
+    def test_secure_check_share_sends_a_signed_complaint_at_setup(self):
+        h = self.bad_m4()
+        with self.assertRaises(ValueError):
+            h.run("M4", check_share=True)
+        entry = h.state.ledger()[-1]
+        self.assertEqual((entry["name"], entry["op"], entry["seq"]), ("M4", "share_complaint", 1))
+        self.assertEqual(entry["body"], {"vault_id": h.vault.vault_id})
+        self.assertEqual(h.opener.complaints, {"M4": 1})
+        self.assertEqual(h.seqs["M4"], 2)                  # the complaint used up seq 1
+        # Openings go ahead without M4: it refuses, and the server would not count it.
+        h.run("M1", open_vault=True)
+        with self.assertRaises(ValueError):
+            h.run("M4", contribute=True)
+        h.run("M2", contribute=True)
+        result = h.run("M5", contribute=True)
+        self.assertEqual((result["status"], result["members"]), ("opened", [1, 2, 5]))
+        self.assertEqual(h.output_path.read_bytes(), h.plaintext)
+
+    def test_weak_no_share_check_every_opening_with_m4_fails(self):
+        h = self.bad_m4()
+        h.run("M4", check_share=True, weak="no-share-check")   # notices nothing
+        self.assertEqual(h.state.ledger(), [])
+        # M4 starts an opening itself; its own share is then rejected.
+        with self.assertRaises(ProtocolError) as caught:
+            h.run("M4", open_vault=True, weak="no-share-check")
+        self.assertIn("invalid_proof", str(caught.exception))
+        self.assertEqual(h.opener.summary()["accepted"], [])
+        h.run("M1", contribute=True)
+        h.run("M2", contribute=True)
+        result = h.run("M3", contribute=True)
+        self.assertEqual(result["members"], [1, 2, 3])  # only an opening without M4 succeeds
+        self.assertEqual(result["status"], "opened")
 
     def test_vault_id_binds_the_signed_consent_to_this_ciphertext(self):
         h = Harness(self)
@@ -187,6 +237,21 @@ class A5AttackTests(unittest.TestCase):
         self.assertIn("nobody can tell which share was wrong", "\n".join(logs.output))
         self.assertFalse(h.output_path.exists())               # the vault did not open
         self.assertIsNone(h.opener.summary())                  # opening ended; a new one is needed
+
+
+class VaultFlagTests(unittest.TestCase):
+    """The vault weaknesses are refused outside the modes they belong to."""
+
+    def parse_error(self, *argv):
+        with patch("sys.argv", ["member", *argv]), \
+                patch("sys.stderr"), self.assertRaises(SystemExit) as caught:
+            member.main()
+        return caught.exception.code
+
+    def test_vault_weaknesses_need_a_vault_mode(self):
+        self.assertEqual(self.parse_error("--weak", "no-share-check"), 2)
+        self.assertEqual(self.parse_error("--weak", "no-proof", "--check-share"), 2)
+        self.assertEqual(self.parse_error("--cheat", "--check-share"), 2)
 
 
 if __name__ == "__main__":

@@ -162,6 +162,25 @@ class FounderVaultSetupTests(unittest.TestCase):
             s_i = int(share["share"], 16)
             self.assertTrue(sharing.verify_share(s_i, i, commitments, P, Q, G))
 
+    def test_cheat_share_gives_only_that_member_a_bad_share(self):
+        founder.setup_vault(str(self.file_path), 3, 5, self.log, cheat_share="M4")
+        package = json.loads((self.public_dir / "vault" / "commitments.json").read_text())
+        _, _, commitments = vault_opening.verify_commitment_package(package, self.founder_public)
+        for i in range(1, 6):
+            s_i = int(self._share(f"M{i}")["share"], 16)
+            self.assertEqual(sharing.verify_share(s_i, i, commitments, P, Q, G), i != 4, i)
+        self.log.warning.assert_called_once()
+        self.assertIn("DISHONEST FOUNDER", self.log.warning.call_args.args[0])
+
+    def test_cheat_share_must_name_a_member_of_this_vault(self):
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.file_path), 2, 4, self.log, cheat_share="M5")
+        self.assertFalse((self.public_dir / "vault").exists())
+
+    def test_honest_setup_logs_no_warning(self):
+        founder.setup_vault(str(self.file_path), 3, 5, self.log)
+        self.log.warning.assert_not_called()
+
     def test_setup_vault_is_one_shot(self):
         founder.setup_vault(str(self.file_path), 3, 5, self.log)
         before = (self.public_dir / "vault" / "commitments.json").read_text()

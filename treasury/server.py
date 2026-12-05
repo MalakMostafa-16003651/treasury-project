@@ -67,7 +67,7 @@ def session_handler(state, *, auth_only=False, vault=None):
             if kind in _AUTH_TYPES:
                 login.handle_auth_message(session, message, state)
             elif kind in vault_opening.VAULT_MESSAGE_TYPES or (
-                    kind == "request" and message.get("op") == vault_opening.OPEN_OP):
+                    kind == "request" and message.get("op") in vault_opening.VAULT_OPS):
                 if auth_only or vault is None:
                     channel.send_message(session, {"type": "error", "code": "requests_unavailable"})
                 else:

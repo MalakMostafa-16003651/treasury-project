@@ -16,16 +16,18 @@
 - [x] Signed requests with strictly increasing sequence numbers.
 - [x] Mandatory A1: implement `--weak unsigned-handshake`; demonstrate the MITM proxy and secure rejection.
 - [x] Both interactive and non-interactive login are required, regardless of bonus choice.
-- [ ] Optional: the team plans select A6 in M2; do not add other bonus attacks by default.
+- [x] Optional: the team plans select A6 in M2; do not add other bonus attacks by default.
 
 ## Milestone 2 — treasury key
 - [x] General Shamir sharing for configurable `t` and `n`.
-- [x] Signed public commitments and member-side share verification.
-- [x] Encrypted vault file and erasure of founder's temporary secret values.
-- [ ] Decryption shares with equality-of-discrete-logs proofs.
+- [x] Signed public commitments and member-side share verification (`member --check-share`; a failed check sends a signed `share_complaint`).
+- [x] Encrypted vault file (HKDF info `ICS505|GROUP|vault-file`) and erasure of founder's temporary secret values.
+- [x] Decryption shares with equality-of-discrete-logs proofs.
 - [x] Lagrange combination using any valid threshold-sized subset.
-- [ ] Mandatory A5: implement `--weak no-proof`; show invalid share damage and proof-based rejection.
-- [ ] Optional bonus A6: implement `--weak no-share-check`.
+- [x] Mandatory A5: implement `--weak no-proof`; show invalid share damage and proof-based rejection.
+- [x] Optional bonus A6: implement `--weak no-share-check` (with `founder --cheat-share M4`).
+- [x] M2 design sheet part: `docs/DESIGN_SHEET_M2.md`.
+- [ ] Screen-record A5 and A6 (each at most three minutes).
 
 ## Milestone 3 — private spending vote
 - [ ] Signed spending request and unique vote number.

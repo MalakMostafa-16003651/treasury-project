@@ -50,6 +50,11 @@ def decrypt_file(m: int, file: dict) -> bytes:
     does not authenticate."""
 ```
 
+Agreed KDF: HKDF-SHA256, input `m` as 256 big-endian bytes, no salt, info
+`ICS505|GROUP|vault-file`, 32-byte key. AES-256-GCM with a fresh 12-byte nonce
+and no associated data; `file = {"nonce", "ciphertext"}` in hex, the tag at the
+end of the ciphertext.
+
 The server loads it only when it combines, the same way `channel.py` loaded the
 identity helpers in M1. Until it exists the opening ends with "failed" and the
 log says the module is missing.
@@ -64,6 +69,7 @@ message.
 |---|---|
 | `{"type": "vault_info"}` | `{"type": "vault_info", "commitments": <signed package above>, "vault": {"vault_id", "c1", "c2"}, "opening": null or {"opening_id", "requester", "accepted": [i...], "t"}}` |
 | M1 signed request: `{"type": "request", "op": "open_vault", "seq", "body": {"vault_id": "<64 hex>"}, "sig"}` | `{"type": "open_started", "opening_id": "<16 hex>", "seq", "vault_id", "c1", "t"}` |
+| M1 signed request: `{"type": "request", "op": "share_complaint", "seq", "body": {"vault_id": "<64 hex>"}, "sig"}` (only after `g^(s_i) != h_i`) | `{"type": "complaint_recorded", "seq", "vault_id"}` |
 | `{"type": "decryption_share", "opening_id", "d": "<d_i>", "proof": {"T1", "T2", "z"}}` | `{"type": "share_result", "opening_id", "status": "accepted", "accepted": k, "t"}`, or at the t-th share `"status": "opened", "members": [...], "sha256", "size"` or `"status": "failed"` |
 
 * `vault_id = SHA-256(canonical ["vault", GROUP, c1, c2])` in hex. A member
@@ -76,7 +82,12 @@ message.
 * Errors are `{"type": "error", "code": ...}` with code `login_required`,
   `no_vault`, `bad_request`, `bad_signature`, `stale_sequence`,
   `opening_in_progress`, `no_opening`, `wrong_opening`, `not_member`,
-  `duplicate_share`, `invalid_proof` or `excluded`. A rejected share changes
+  `duplicate_share`, `invalid_proof`, `excluded` or `complained`.
+* A share complaint (A6) uses the same M1 request checks as an open request
+  (signature, `seq`, ledger). The server logs `COMPLAINT from Mi` and accepts
+  no decryption share from that member for this vault (`complained`). The
+  record is in memory and in the ledger; a server restart keeps the ledger
+  entry, and the member itself still refuses because its check still fails. A rejected share changes
   nothing and the connection stays open.
 
 The proof Kiki's `opening.make_decryption_share` must produce:
@@ -146,20 +157,20 @@ opening.make_decryption_share(s_i, i, c1, commitments, *, p=P, q=Q, g=G, d_i=Non
 
 * The member verifies the founder-signed commitments
   (`verify_commitment_package`), recomputes `h_i` itself, and checks
-  `g^(s_i) == h_i` before taking part; a mismatch means it refuses (the signed
-  complaint message is Lama's A6 flow).
+  `g^(s_i) == h_i` before taking part. On a mismatch it sends the signed
+  `share_complaint` (section 3) and refuses. `member --check-share` runs only
+  this check, right after setup. `--weak no-share-check` (A6) skips it.
 * It also checks `vault_id == ciphertext_id(c1, c2)` before signing the open
   request, so its consent is bound to exactly this ciphertext.
-* CLI: `member --open-vault` (sign the open request and contribute a share) and
-  `member --contribute` (add a share to the opening in progress); `--weak
-  no-proof` and `--cheat` drive A5.
+* CLI: `member --open-vault` (sign the open request and contribute a share),
+  `member --contribute` (add a share to the opening in progress) and `member
+  --check-share`; `--weak no-proof` and `--cheat` drive A5, `--weak
+  no-share-check` with `founder --cheat-share M4` drives A6.
 
-**Still needed from Lama for the live multi-terminal run:** the founder M2
-setup that writes `commitments.json`, `vault.json` and the per-member share
-files, and `treasury/vault.py`'s `decrypt_file(m, file)` matching the KDF/AES-GCM
-layout the server loads. Until then the member side and attack A5 are exercised
-end to end in `tests/test_m2_member.py` and `python -m tools.demo_a5` with a
-local stand-in for those two pieces.
+The founder setup (`commitments.json`, `vault.json`, share files) and
+`treasury/vault.py` are merged, so the live multi-terminal run uses the real
+pieces. `python -m tools.demo_a5` and `python -m tools.demo_a6` run the same
+real setup in a temporary directory.
 
 ## 6. How to explain each check (Malak)
 
@@ -182,6 +193,9 @@ local stand-in for those two pieces.
 * **Why 2 shares reveal nothing.** With t = 3, for any guess of `s` there is
   exactly one degree-2 polynomial through `(0, guess)` and the two known
   points. Every value of `s` is equally possible.
+* **The share check (A6).** `g^(s_i) = g^f(i) = ∏ C_j^(i^j) = h_i`, so a share
+  that is off by anything fails it, and the member finds out at setup instead
+  of being blamed for a failed proof later.
 * **Why the cheater stays unknown in weak mode.** Without proofs the server has
   only the `d_i` values. The result is wrong, but any of the three could be the
   bad one.

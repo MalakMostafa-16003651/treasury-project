@@ -11,6 +11,10 @@ and ElGamal ciphertext, and write each member's own share file
 (``--setup-vault --file PATH``). See docs/M2_INTERFACES.md for the exact
 package formats; treasury/sharing.py and treasury/vault.py are the other
 half of this module's job.
+
+Bonus attack A6 (dishonest founder): ``--cheat-share M4`` writes M4 a share
+f(4) + 1 that does not match the published commitments. Only for the local
+course demo; without the flag every share is f(i).
 """
 import argparse
 import json
@@ -120,7 +124,7 @@ def _sign(founder_private_key, unsigned: dict) -> dict:
     return {**unsigned, "sig": crypto_utils.sign_json(founder_private_key, unsigned)}
 
 
-def setup_vault(file_path: str, t: int, n: int, log) -> None:
+def setup_vault(file_path: str, t: int, n: int, log, *, cheat_share: str | None = None) -> None:
     """Deal a fresh vault secret, publish the signed commitments and
     ciphertext, and write each member's own share file.
 
@@ -129,10 +133,15 @@ def setup_vault(file_path: str, t: int, n: int, log) -> None:
     the ElGamal randomness and the plaintext m exist only in this function's
     locals; nothing beyond the member share files and the public commitments/
     ciphertext is ever written or logged.
+
+    ``cheat_share`` (A6 only) names one member whose share file gets
+    f(i) + 1 mod q instead of f(i), so it contradicts the commitments.
     """
     if not 1 <= t <= n <= len(MEMBER_NAMES):
         raise SystemExit(f"Need 1 <= t <= n <= {len(MEMBER_NAMES)} members")
     names = MEMBER_NAMES[:n]
+    if cheat_share is not None and cheat_share not in names:
+        raise SystemExit(f"--cheat-share must name one of {', '.join(names)}")
     outputs = [_commitments_path(), _vault_package_path()] + [_share_path(name) for name in names]
     existing = [path for path in outputs if path.exists()]
     if existing:
@@ -147,7 +156,8 @@ def setup_vault(file_path: str, t: int, n: int, log) -> None:
     coefficients, shares = sharing.make_shares(secret, t, n, Q)
     commitments = [pow(G, a, P) for a in coefficients]
 
-    m = pow(G, secrets.randbelow(Q - 1) + 1, P)
+    u = secrets.randbelow(Q - 1) + 1
+    m = pow(G, u, P)
     r = secrets.randbelow(Q - 1) + 1
     c1 = pow(G, r, P)
     c2 = (m * pow(commitments[0], r, P)) % P
@@ -158,6 +168,19 @@ def setup_vault(file_path: str, t: int, n: int, log) -> None:
         "commitments": [format(c, "x") for c in commitments]})
     vault_package = _sign(founder_private_key, {
         "group": GROUP, "c1": format(c1, "x"), "c2": format(c2, "x"), "file": file_package})
+
+    share_values = list(shares)
+    if cheat_share is not None:
+        bad = MEMBER_NAMES.index(cheat_share)
+        share_values[bad] = (share_values[bad] + 1) % Q
+        log.warning("A6 DISHONEST FOUNDER: %s's share is f(%d) + 1, which does not match "
+                    "the published commitments (attack demo only)", cheat_share, bad + 1)
+
+    # Erase the dealer's secrets now that only public values and the member
+    # shares are left to write: s, a_1..a_{t-1}, u, m and r. Python cannot
+    # wipe memory, but no name refers to them any more and none was written
+    # to disk or logged. (vault.encrypt_file keeps the file key local.)
+    del secret, coefficients, shares, u, m, r
 
     try:
         _commitments_path().parent.mkdir(parents=True, exist_ok=True)
@@ -170,9 +193,11 @@ def setup_vault(file_path: str, t: int, n: int, log) -> None:
             share_path.parent.mkdir(parents=True, exist_ok=True)
             with share_path.open("x", encoding="ascii") as output:
                 json.dump({"group": GROUP, "name": name, "index": i,
-                          "share": format(shares[i - 1], "x")}, output)
+                          "share": format(share_values[i - 1], "x")}, output)
     except FileExistsError as exc:
         raise SystemExit("Vault output appeared during setup; refusing to overwrite it") from exc
+    finally:
+        del share_values  # each s_i now lives only in its own member's file
     log.info("vault dealt: t=%d n=%d, commitments and ciphertext published to %s, "
              "share files written for %s", t, n, _vault_dir(), ", ".join(names))
 
@@ -192,6 +217,8 @@ def main():
                              "and write each member's share.json")
     parser.add_argument("--file", metavar="PATH",
                         help="plaintext file to protect in the vault (required with --setup-vault)")
+    parser.add_argument("--cheat-share", metavar="NAME", choices=MEMBER_NAMES,
+                        help="A6 demo only: give NAME a share that does not match the commitments")
     args = parser.parse_args()
     validate_group()
     log = get_logger("founder")
@@ -207,9 +234,11 @@ def main():
     if args.setup_vault:
         if not args.file:
             parser.error("--setup-vault requires --file PATH")
-        setup_vault(args.file, args.t, args.n, log)
+        setup_vault(args.file, args.t, args.n, log, cheat_share=args.cheat_share)
         return
 
+    if args.cheat_share:
+        parser.error("--cheat-share only applies to --setup-vault")
     log.info("setup requested for threshold t=%d, n=%d", args.t, args.n)
     log.info("Run with --init-key to create the founder identity, --issue-cert <name> "
              "once that role has exported its public key request, or --setup-vault "
