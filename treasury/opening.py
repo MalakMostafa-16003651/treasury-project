@@ -12,9 +12,11 @@ Nothing here takes or returns s or any s_i: combining works on d_i values,
 and the result is the group element m (M2) or g^T (M3), never a secret
 exponent.
 """
+import secrets
+
 from .encoding import H
-from .group_params import valid_group_element
-from .sharing import lagrange_coefficient
+from .group_params import G, P, Q, valid_group_element
+from .sharing import lagrange_coefficient, verification_key
 
 
 class InsufficientShares(ValueError):
@@ -25,18 +27,46 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def make_decryption_share(share: int, member_index: int, c1: int, *args, **kwargs):
-    """TODO (Kiki): d_i=c1^s_i and a Chaum-Pedersen equality-of-discrete-logs proof.
+def make_decryption_share(share: int, member_index: int, c1: int,
+                          commitments: list, *, p: int = P, q: int = Q,
+                          g: int = G, d_i: int | None = None):
+    """Member i's decryption share d_i = c_1^(s_i) with a Chaum-Pedersen proof.
 
-    Contract checked by verify_decryption_share:
-        w   fresh from secrets, in [1, q-1]
-        T1  = g^w mod p,  T2 = c1^w mod p
-        e   = decryption_challenge(i, c1, h_i, d_i, T1, T2, q)
+    This is the member (prover) side; the server checks it with
+    verify_decryption_share. The proof shows, without revealing s_i, that the
+    same exponent s_i satisfies both h_i = g^(s_i) and d_i = c_1^(s_i), i.e. the
+    share behind the public h_i is the one used for d_i:
+
+        w   fresh in [1, q-1] from secrets (never reused)
+        T1  = g^w mod p,   T2 = c_1^w mod p
+        e   = decryption_challenge(i, c_1, h_i, d_i, T1, T2, q)
         z   = (w + e * s_i) mod q
-    Return d_i and the proof {"T1": T1, "T2": T2, "z": z} (Python ints; the
-    wire format sends them as lowercase hex).
+
+    ``share`` is s_i = f(i) and ``commitments`` are the founder's public
+    C_0..C_{t-1}, from which h_i = prod C_j^(i^j) is recomputed; the member
+    never trusts an h_i sent to it. Returns ``(d_i, {"T1", "T2", "z"})`` as
+    Python ints (the wire format sends them as lowercase hex).
+
+    The function is generic in (p, q, g) so M3 can reuse it to decrypt the
+    aggregate ballot under the same vault key. ``d_i`` may be overridden to
+    forge a wrong share while still proving knowledge of s_i; that is only for
+    attack A5 (the cheating member sends d_3 * g), where equation two then
+    fails. Honest callers leave it as None.
     """
-    raise NotImplementedError
+    if not _is_int(share) or not 0 <= share < q:
+        raise ValueError("Share s_i must be an integer in 0..q-1")
+    if not _is_int(member_index) or member_index < 1:
+        raise ValueError("Member index must be a positive integer")
+    if not valid_group_element(c1):
+        raise ValueError("c_1 must be a valid subgroup element")
+    h_i = verification_key(member_index, commitments, p, q)
+    honest = pow(c1, share, p)
+    d_i = honest if d_i is None else d_i
+    w = secrets.randbelow(q - 1) + 1  # 1..q-1, fresh every call
+    T1, T2 = pow(g, w, p), pow(c1, w, p)
+    e = decryption_challenge(member_index, c1, h_i, d_i, T1, T2, q)
+    z = (w + e * share) % q
+    return d_i, {"T1": T1, "T2": T2, "z": z}
 
 
 def decryption_challenge(member_index: int, c1: int, h_i: int, d_i: int,
