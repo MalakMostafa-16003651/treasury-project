@@ -6,11 +6,13 @@ mandatory A1 man-in-the-middle demonstration, plus the replayed/changed frame
 and bad-certificate demos. The M1 Wireshark captures are in `captures/`. The M1
 design sheet is `docs/DESIGN_SHEET_M1.md`. Still to do: the A1 screen recording.
 
-Milestone 2 (threshold vault opening) is in progress: the server opening state,
-verified decryption shares and combining (Malak) and the member consent side
-with the mandatory attack A5 (Kenzy) are implemented and tested. The founder's
-M2 setup and `treasury/vault.py` file format (Lama) are still to be merged. See
-"Opening the vault (Milestone 2)" below and `docs/M2_A5_SCRIPT.md`.
+Milestone 2 (threshold vault opening) is implemented and tested: the founder's
+setup, shares and vault file (Lama), the server's opening state, proof checks
+and combining (Malak), and the member side (Kenzy). It includes the mandatory
+attack A5 and the team's bonus attack A6 with the member's signed share
+complaint. The M2 design sheet is `docs/DESIGN_SHEET_M2.md`. Still to do: the
+A5 and A6 screen recordings. See "Opening the vault (Milestone 2)" and "Bonus
+attack A6" below, and `docs/M2_A5_SCRIPT.md`.
 
 GROUP: `16001313-16002622-16003651`
 
@@ -241,13 +243,22 @@ the founder-signed commitments (`runtime/public/vault/commitments.json`) and
 the ElGamal-encrypted vault ciphertext plus the AES-256-GCM-encrypted file
 (`runtime/public/vault/vault.json`), and writes each member's own share to
 `runtime/data/<name>/share.json`. `--t`/`--n` set the threshold (default 3/5,
-matching `--init-key`'s members). The secret, the polynomial's other
-coefficients and the plaintext key `m` exist only for the duration of this
-command; nothing but the member share files and the public commitments/
-ciphertext is ever written. The file format (`treasury/vault.py`'s
+matching `--init-key`'s members). The secret `s`, the polynomial's other
+coefficients, `u`, `m` and `r` exist only for the duration of this command and
+are deleted at its end; nothing but the member share files and the public
+commitments/ciphertext is ever written. The file format (`treasury/vault.py`'s
 `encrypt_file`/`decrypt_file`) derives the AES key from `m` with HKDF-SHA256;
 the server calls `decrypt_file` only after combining `t` verified decryption
-shares.
+shares. The HKDF info is `ICS505|GROUP|vault-file`, so GROUP enters this key
+derivation too.
+
+Right after setup each member checks its share against the public commitments
+(`g^(s_i) = h_i`). If the check fails it sends a signed complaint and refuses
+to take part (see "Bonus attack A6" below):
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.member --name M1 --check-share
+```
 
 ## M2 vault opening (server side)
 
@@ -313,6 +324,56 @@ sends `d_i * g` (the cheating member). The four steps and the one-command
 Run the founder's M2 setup (`founder --setup-vault`, above) before the live
 multi-terminal run. `tests/test_m2_member.py` and `python -m tools.demo_a5`
 also exercise the member side and A5 end to end.
+
+## Bonus attack A6: dishonest founder (Milestone 2)
+
+A6 is the team's one bonus attack. Use a fresh `runtime/` (setup is one-shot),
+create the identities as above, then follow the four steps.
+
+1. **Goal and weakness.** The founder gives M4 the share `f(4) + 1`, which does
+   not match the commitments it publishes. With `--weak no-share-check` the
+   members skip the check `g^(s_i) = h_i`, so M4 does not notice.
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m treasury.founder --setup-vault --file treasury.txt --cheat-share M4
+   ```
+
+   The founder log shows `A6 DISHONEST FOUNDER: M4's share is f(4) + 1`.
+
+2. **Run with the weakness.** Start the server normally, then:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m treasury.member --name M4 --check-share --weak no-share-check
+   .\.venv\Scripts\python.exe -m treasury.member --name M1 --open-vault
+   .\.venv\Scripts\python.exe -m treasury.member --name M4 --contribute --weak no-share-check
+   .\.venv\Scripts\python.exe -m treasury.member --name M5 --contribute
+   ```
+
+   M4 logs `SKIPS the check`. The server logs, for M4,
+   `g^z = T1*h_i^e: FAILED ... proof FAILED, rejected`.
+
+3. **Damage.** Every opening that uses M4 stays at 2 of 3 shares. The server
+   blames M4, but the founder cheated, and nobody checked the share when it
+   was dealt. Restart the server to abandon this opening.
+
+4. **Secure version.** Without the flag, M4's check fails right after setup:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m treasury.member --name M4 --check-share
+   .\.venv\Scripts\python.exe -m treasury.member --name M1 --open-vault
+   .\.venv\Scripts\python.exe -m treasury.member --name M2 --contribute
+   .\.venv\Scripts\python.exe -m treasury.member --name M5 --contribute
+   ```
+
+   M4 logs `share check FAILED` and `signed COMPLAINT sent by M4 (seq 1)`, then
+   refuses. The server logs `COMPLAINT from M4 ... The founder dealt a bad
+   share; M4 is excluded`, the ledger gets `M4 share_complaint`, a share from
+   M4 would get `complained`, and the vault opens with M1, M2, M5.
+   The check is `member._check_own_share`. The server side is
+   `vault_opening.handle_complaint`.
+
+`python -m tools.demo_a6` shows the same four steps in one terminal with the
+real founder setup in a temporary directory.
 
 ## Wireshark captures — making each one
 
@@ -386,6 +447,6 @@ come from the verified Session, never an application claim.
 
 Reference captures are in `captures/` (each with its run logs; see
 `captures/CAPTURES_README.md`), and `sudo python3 tools/capture_m1.py . <out_dir>`
-regenerates them on Linux as `.pcapng` files. See "Wireshark captures" above for how to make each one. The M1 design
-sheet is `docs/DESIGN_SHEET_M1.md`; the screen recordings remain submission work. Review any
+regenerates them on Linux as `.pcapng` files. See "Wireshark captures" above for how to make each one. The design
+sheets are `docs/DESIGN_SHEET_M1.md` and `docs/DESIGN_SHEET_M2.md`; the screen recordings remain submission work. Review any
 capture/log evidence before publishing it.

@@ -6,8 +6,8 @@ without the flag and show exactly what stops the cheat. M2 does not require an
 extra named Wireshark capture; the evidence is the program logs. Recording is
 deferred with the A1 recording until all three milestones are done.
 
-> One-command walk-through (real server + member logic, local stand-in for the
-> founder's file so it runs before Lama's setup is merged):
+> One-command walk-through (real founder setup in a temporary directory, real
+> server and member logic):
 >
 > ```
 > python -m tools.demo_a5          # pauses between the four steps
