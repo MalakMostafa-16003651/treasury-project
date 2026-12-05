@@ -308,5 +308,22 @@ class TallyHandlerTests(unittest.TestCase):
         self.assertEqual(self.e.tally.shares, {})
 
 
+class TallyDemoTests(unittest.TestCase):
+    def test_guided_demo_reports_the_expected_total(self):
+        import contextlib
+        import io
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from tools import demo_tally
+        out = io.StringIO()
+        with patch("sys.argv", ["demo_tally", "--votes", "1", "1", "0", "1", "0",
+                                "--decrypt-with", "M2", "M4", "M5"]), \
+                contextlib.redirect_stdout(out):
+            demo_tally.main()
+        self.assertIn("T=3 yes, 2 no of 5 ballots; spending request PASSES", out.getvalue())
+        self.assertIn("'members': [2, 4, 5]", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
