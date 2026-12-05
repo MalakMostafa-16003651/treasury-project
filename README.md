@@ -225,6 +225,30 @@ and closes. Both checks are in `channel.SecureChannel.decrypt`. `--frame-index`
 chooses which member->server frame to hit (default 3, the first encrypted frame
 after the two handshake frames).
 
+## M2 founder vault setup (Lama)
+
+Once the founder has its own key (`--init-key` above), deal the vault's
+Shamir secret and publish the signed package. This is one-shot: it refuses
+to run again once `commitments.json`, `vault.json` or any member's
+`share.json` already exists.
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.founder --setup-vault --file treasury.txt
+```
+
+This picks a fresh random secret `s` and degree `t-1` polynomial, publishes
+the founder-signed commitments (`runtime/public/vault/commitments.json`) and
+the ElGamal-encrypted vault ciphertext plus the AES-256-GCM-encrypted file
+(`runtime/public/vault/vault.json`), and writes each member's own share to
+`runtime/data/<name>/share.json`. `--t`/`--n` set the threshold (default 3/5,
+matching `--init-key`'s members). The secret, the polynomial's other
+coefficients and the plaintext key `m` exist only for the duration of this
+command; nothing but the member share files and the public commitments/
+ciphertext is ever written. The file format (`treasury/vault.py`'s
+`encrypt_file`/`decrypt_file`) derives the AES key from `m` with HKDF-SHA256;
+the server calls `decrypt_file` only after combining `t` verified decryption
+shares.
+
 ## M2 vault opening (server side)
 
 The server verifies the founder's vault package and combines the members'
@@ -254,7 +278,7 @@ With M3 sending `d_3 * g`, the weak run ends in `vault did NOT open ... nobody
 can tell which share was wrong`. The secure run logs `c1^z = T2*d_i^e: FAILED`
 for M3, rejects and excludes it, and opens with another member. The check is
 `opening.check_decryption_proof`. Message formats, the founder package and
-the threshold API are in `docs/M2_INTERFACES.md`.
+the threshold API are in `docs/M2_INTERFACES.md`. Founder setup is above.
 
 ## Opening the vault (Milestone 2, member side)
 
@@ -286,10 +310,9 @@ sends `d_i * g` (the cheating member). The four steps and the one-command
 .\.venv\Scripts\python.exe -m treasury.member --name M3 --contribute --weak no-proof --cheat  # weak
 ```
 
-The founder's M2 setup (share files and the vault package) and
-`treasury/vault.py` (Lama) are needed for the live multi-terminal run. Until
-they land, the member side and A5 are exercised end to end by
-`tests/test_m2_member.py` and `python -m tools.demo_a5`.
+Run the founder's M2 setup (`founder --setup-vault`, above) before the live
+multi-terminal run. `tests/test_m2_member.py` and `python -m tools.demo_a5`
+also exercise the member side and A5 end to end.
 
 ## Wireshark captures — making each one
 

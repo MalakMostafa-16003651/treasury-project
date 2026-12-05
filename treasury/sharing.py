@@ -5,6 +5,7 @@ Ownership: evaluate_polynomial, make_shares and verify_share are Lama's
 verification_key are Malak's (server-side combining); verify_share can reuse
 verification_key, since g^(s_i) must equal exactly that value.
 """
+import secrets
 
 
 def _is_int(value) -> bool:
@@ -12,18 +13,48 @@ def _is_int(value) -> bool:
 
 
 def evaluate_polynomial(coefficients: list[int], x: int, q: int) -> int:
-    """TODO: evaluate f(x)=a0+a1*x+... modulo q using Horner's method."""
-    raise NotImplementedError
+    """f(x) = a_0 + a_1*x + ... + a_{t-1}*x^(t-1) mod q, by Horner's method."""
+    if not isinstance(coefficients, (list, tuple)) or not coefficients:
+        raise ValueError("Coefficients must be a nonempty list")
+    if any(not _is_int(a) or not 0 <= a < q for a in coefficients):
+        raise ValueError("Coefficients must be integers in 0..q-1")
+    if not _is_int(x):
+        raise ValueError("x must be an integer")
+    result = 0
+    for a in reversed(coefficients):
+        result = (result * x + a) % q
+    return result
 
 
 def make_shares(secret: int, t: int, n: int, q: int) -> tuple[list[int], list[int]]:
-    """TODO: random degree-(t-1) polynomial; return coefficients and shares."""
-    raise NotImplementedError
+    """Fresh random degree t-1 polynomial with a_0=secret; shares f(1)..f(n).
+
+    Returns (coefficients, shares) with shares[i-1] = f(i). The coefficients
+    are needed only to publish the commitments g^(a_j); they must not be
+    kept around once that is done.
+    """
+    if not _is_int(t) or not _is_int(n) or not 1 <= t <= n:
+        raise ValueError("Need 1 <= t <= n")
+    if not _is_int(secret) or not 0 <= secret < q:
+        raise ValueError("Secret must be an integer in 0..q-1")
+    coefficients = [secret] + [secrets.randbelow(q) for _ in range(t - 1)]
+    shares = [evaluate_polynomial(coefficients, i, q) for i in range(1, n + 1)]
+    return coefficients, shares
 
 
 def verify_share(share: int, member_index: int, commitments: list[int], p: int, q: int, g: int) -> bool:
-    """TODO: check g^share equals C0*C1^i*... modulo p."""
-    raise NotImplementedError
+    """Check g^share == h_i, the member's public verification key.
+
+    Malformed input (out-of-range share, bad index or commitments) is
+    rejected rather than raised, matching the other member-facing checks.
+    """
+    if not _is_int(share) or not 0 <= share < q:
+        return False
+    try:
+        h_i = verification_key(member_index, commitments, p, q)
+    except ValueError:
+        return False
+    return pow(g, share, p) == h_i
 
 
 def verification_key(member_index: int, commitments: list[int], p: int, q: int) -> int:
