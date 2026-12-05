@@ -38,7 +38,7 @@ rule as certificates.
   file. This is not in the handout; it is our proposal.
 
 Share files stay private to each member (Lama/Kiki choose the layout). The
-server never reads them.
+server never reads them. The agreed layout is in section 7 below.
 
 ## 2. The function the server needs from Lama
 
@@ -120,6 +120,46 @@ vault_opening.ciphertext_id(c1, c2, label="vault")                        # M3: 
 `threshold_decrypt` works on any ElGamal pair under `h`. In M3 the server
 passes the aggregate `(C_1, C_2)` and gets `g^T` back. The file step stays
 separate (`VaultOpener`).
+
+## 7. Member share file and member side (Kiki)
+
+The founder (Lama) writes one private share file per member at setup; each
+member reads only its own. Layout (agreed Kiki↔Lama), at
+`runtime/data/<name>/share.json`:
+
+```json
+{"group": GROUP, "name": "M3", "index": 3, "share": "<s_i hex>"}
+```
+
+* `index` is the member's position M1→1 … M5→5; the reader cross-checks it
+  against the name, so a swapped file is rejected. `share` is `s_i = f(i)` in
+  `0..q-1`, minimal lowercase hex. The share is secret and never logged.
+* `role_files.load_share(name) -> (index, s_i)` reads and validates it.
+
+The member side is now implemented (`treasury/opening.py`,
+`treasury/member.py`):
+
+```python
+opening.make_decryption_share(s_i, i, c1, commitments, *, p=P, q=Q, g=G, d_i=None)
+    -> (d_i, {"T1", "T2", "z"})          # d_i may be overridden only for A5
+```
+
+* The member verifies the founder-signed commitments
+  (`verify_commitment_package`), recomputes `h_i` itself, and checks
+  `g^(s_i) == h_i` before taking part; a mismatch means it refuses (the signed
+  complaint message is Lama's A6 flow).
+* It also checks `vault_id == ciphertext_id(c1, c2)` before signing the open
+  request, so its consent is bound to exactly this ciphertext.
+* CLI: `member --open-vault` (sign the open request and contribute a share) and
+  `member --contribute` (add a share to the opening in progress); `--weak
+  no-proof` and `--cheat` drive A5.
+
+**Still needed from Lama for the live multi-terminal run:** the founder M2
+setup that writes `commitments.json`, `vault.json` and the per-member share
+files, and `treasury/vault.py`'s `decrypt_file(m, file)` matching the KDF/AES-GCM
+layout the server loads. Until then the member side and attack A5 are exercised
+end to end in `tests/test_m2_member.py` and `python -m tools.demo_a5` with a
+local stand-in for those two pieces.
 
 ## 6. How to explain each check (Malak)
 

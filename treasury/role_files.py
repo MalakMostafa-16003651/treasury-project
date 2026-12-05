@@ -125,3 +125,38 @@ def save_next_sequence(name, value):
         raise ValueError("Next sequence must be a positive integer")
     _write_atomic(_role(name) / "request_state.json",
                   {"group": GROUP, "name": name, "next_seq": value})
+
+
+# --- Milestone 2: a member's own Shamir share (private file) ---
+#
+# The founder writes one share file per member at setup; each member reads only
+# its own (treasury.config.DATA_DIR / <name> / share.json). The index is the
+# member's position M1->1 ... M5->5, so it is cross-checked against the name and
+# never taken on trust. Layout agreed with Lama's founder setup
+# (docs/M2_INTERFACES.md). The share s_i is secret and is never logged.
+
+def member_share_path(name):
+    return _role(name) / "share.json"
+
+
+def load_share(name):
+    """Return (index, s_i) for this member's own share file, validated.
+
+    Raises ValueError if the file is missing, has the wrong group/name/index,
+    or holds a share outside 0..q-1. Does not write anything.
+    """
+    if name not in MEMBER_NAMES:
+        raise ValueError("Shares belong to members")
+    path = member_share_path(name)
+    if not path.exists():
+        raise ValueError(f"No share file for {name} at {path}; ask the founder to run M2 setup")
+    value = _json(path)
+    expected_index = MEMBER_NAMES.index(name) + 1
+    if (not isinstance(value, dict) or set(value) != {"group", "name", "index", "share"}
+            or value["group"] != GROUP or value["name"] != name
+            or value["index"] != expected_index):
+        raise ValueError("Share file has the wrong group, name, index or fields")
+    share = _int(value["share"])
+    if not 0 <= share < Q:
+        raise ValueError("Saved share is outside 0..q-1")
+    return expected_index, share
