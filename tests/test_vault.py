@@ -79,6 +79,25 @@ class VaultFileTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             encrypt_file(_m(), "not bytes")
 
+    def test_group_enters_the_file_key_derivation(self):
+        # The examiner checks GROUP is in every key derivation: rebuild the key
+        # by hand with info "ICS505|GROUP|vault-file" and decrypt with it.
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        from treasury.config import GROUP
+        m = _m(11)
+        package = encrypt_file(m, b"vault")
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=f"ICS505|{GROUP}|vault-file".encode()).derive(m.to_bytes(256, "big"))
+        self.assertEqual(AESGCM(key).decrypt(bytes.fromhex(package["nonce"]),
+                                             bytes.fromhex(package["ciphertext"]), None), b"vault")
+        other = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                     info=b"ICS505|10000001-10000002-10000003|vault-file").derive(m.to_bytes(256, "big"))
+        with self.assertRaises(InvalidTag):
+            AESGCM(other).decrypt(bytes.fromhex(package["nonce"]),
+                                  bytes.fromhex(package["ciphertext"]), None)
+
 
 if __name__ == "__main__":
     unittest.main()
