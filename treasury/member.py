@@ -5,6 +5,9 @@ starts an opening with an M1 signed request and contributes this member's own
 decryption share; ``--contribute`` adds this member's share to an opening that
 is already in progress. Both read only this member's private share file and
 produce a verifiable decryption share (treasury.opening.make_decryption_share).
+``--check-share`` runs only the share check g^(s_i) == h_i (right after the
+founder's setup); when it fails the member sends a signed complaint and refuses
+to take part. ``--weak no-share-check`` skips that check (bonus attack A6).
 """
 import argparse
 import re
@@ -17,7 +20,7 @@ from .logging_utils import get_logger
 from .network import open_member_session, send_and_receive
 
 _TRANSPORT_WEAK = ("unsigned-handshake", "no-encryption")
-_VAULT_WEAK = ("no-proof",)
+_VAULT_WEAK = ("no-proof", "no-share-check")
 _HEX = re.compile(r"0|[1-9a-f][0-9a-f]*")
 _ID = re.compile(r"[0-9a-f]{64}")
 _OPENING_ID = re.compile(r"[0-9a-f]{16}")
@@ -127,8 +130,8 @@ def _check_own_share(name, index, share, commitments, log):
 
     h_i comes from the founder's public commitments (sharing.verification_key).
     A mismatch means the share this member holds does not fit the commitments:
-    the member refuses to take part. (The signed-complaint message to the
-    server is Lama's A6 flow; here the member refuses locally and logs it.)
+    the member refuses to take part (check_share_or_complain also sends the
+    signed complaint to the server).
     """
     h_i = sharing.verification_key(index, commitments, P, Q)
     if pow(G, share, P) != h_i:
@@ -138,6 +141,47 @@ def _check_own_share(name, index, share, commitments, log):
     log.info("share check OK for %s (index %d): g^s_i == h_i = %s", name, index,
              format(h_i, "x")[:8])
     return h_i
+
+
+def _sequence(args, name, last_seq):
+    return args.seq if args.seq is not None else max(role_files.next_sequence(name),
+                                                     last_seq + 1)
+
+
+def send_complaint(session, name, private, vault, seq, log):
+    """M1 signed request op=share_complaint naming this vault (A6, secure side).
+
+    The signature and fresh seq make the complaint attributable to this member
+    and impossible to replay; the server records it in its ledger.
+    """
+    body = {"vault_id": vault["vault_id"]}
+    request = requests.sign_request(private, GROUP, name, seq, vault_opening.COMPLAINT_OP, body)
+    channel.send_message(session, {"type": "request", **request})
+    recorded = _reply(session, "complaint_recorded")
+    if recorded.get("seq") != seq or recorded.get("vault_id") != vault["vault_id"]:
+        raise ProtocolError("Malformed complaint_recorded reply")
+    log.warning("signed COMPLAINT sent by %s (seq %d) for vault_id=%s: the founder's share "
+                "does not match the commitments; server recorded it", name, seq,
+                vault["vault_id"][:8])
+
+
+def check_share_or_complain(session, args, private, name, index, share, vault, last_seq, log):
+    """Share check, or skip it under --weak no-share-check (A6).
+
+    On a mismatch the member sends a signed complaint and refuses (ValueError).
+    """
+    if args.vault_weak == "no-share-check":
+        log.warning("--weak no-share-check: %s SKIPS the check g^s_i == h_i (attack A6); "
+                    "a bad share from the founder goes unnoticed", name)
+        return
+    try:
+        _check_own_share(name, index, share, vault["commitments"], log)
+    except ValueError:
+        seq = _sequence(args, name, last_seq)
+        send_complaint(session, name, private, vault, seq, log)
+        role_files.save_next_sequence(name, seq + 1)
+        raise ValueError(f"{name}'s share does not match the founder's commitments; "
+                         "complaint sent, refusing to take part") from None
 
 
 def start_opening(session, name, private, vault, seq, log):
@@ -179,15 +223,18 @@ def contribute_share(session, name, index, share, vault, opening_id, *, vault_we
 
 
 def run_vault(session, args, private, founder, name, last_seq, log):
-    """Open-vault or contribute flow after a successful login."""
+    """Check-share, open-vault or contribute flow after a successful login."""
     vault = fetch_vault(session, founder, log)
     index, share = role_files.load_share(name)
     if index > vault["n"]:
         raise ValueError(f"{name} holds no share for this vault (n={vault['n']})")
-    _check_own_share(name, index, share, vault["commitments"], log)
+    check_share_or_complain(session, args, private, name, index, share, vault, last_seq, log)
+    if getattr(args, "check_share", False):
+        if args.vault_weak != "no-share-check":
+            log.info("%s's share fits the founder's commitments; ready to take part", name)
+        return
     if args.open_vault:
-        seq = args.seq if args.seq is not None else max(role_files.next_sequence(name),
-                                                        last_seq + 1)
+        seq = _sequence(args, name, last_seq)
         opening_id = start_opening(session, name, private, vault, seq, log)
         role_files.save_next_sequence(name, seq + 1)
     else:  # --contribute to an opening already in progress
@@ -223,6 +270,8 @@ def main():
                       help="M2: start an opening (signed request) and contribute this member's share")
     mode.add_argument("--contribute", action="store_true",
                       help="M2: contribute this member's share to the opening in progress")
+    mode.add_argument("--check-share", action="store_true",
+                      help="M2: check g^s_i == h_i after setup; send a signed complaint if not")
     parser.add_argument("--cheat", action="store_true",
                         help="A5: send d_i * g instead of the honest share (cheating member)")
     parser.add_argument("--op", default="spend")
@@ -233,7 +282,8 @@ def main():
     validate_group()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
-    if args.op == "spend" and not (args.open_vault or args.contribute) and (
+    vault_mode = args.open_vault or args.contribute or args.check_share
+    if args.op == "spend" and not vault_mode and (
             args.amount <= 0 or not args.reason.strip()):
         parser.error("a spend request needs a positive amount and a nonempty reason")
     if args.seq is not None and args.seq < 1:
@@ -246,8 +296,11 @@ def main():
     # message, not the handshake. Keep the transport secure in that case.
     args.vault_weak = args.weak if args.weak in _VAULT_WEAK else None
     transport_weak = args.weak if args.weak in _TRANSPORT_WEAK else None
-    if args.vault_weak and not (args.open_vault or args.contribute):
+    if args.vault_weak == "no-proof" and not (args.open_vault or args.contribute):
         parser.error("--weak no-proof only applies to --open-vault or --contribute")
+    if args.vault_weak == "no-share-check" and not vault_mode:
+        parser.error("--weak no-share-check only applies to --check-share, --open-vault "
+                     "or --contribute")
     log = get_logger(args.name)
     session = None
     try:
@@ -266,7 +319,7 @@ def main():
         if args.login_only:
             log.info("login-only check complete; no request submitted")
             return
-        if args.open_vault or args.contribute:
+        if vault_mode:
             run_vault(session, args, private, founder, args.name, last_seq, log)
             return
         seq = args.seq if args.seq is not None else max(role_files.next_sequence(args.name), last_seq + 1)
