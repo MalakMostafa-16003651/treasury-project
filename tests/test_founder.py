@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import tempfile
@@ -5,8 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from treasury import certificates, crypto_utils, founder
+from m2_fixtures import prove  # stands in for Kiki's not-yet-merged member side
+
+from treasury import certificates, crypto_utils, founder, sharing, vault_opening
 from treasury.config import GROUP
+from treasury.group_params import G, P, Q
 
 
 class FounderIdentityTests(unittest.TestCase):
@@ -116,6 +120,89 @@ class FounderIdentityTests(unittest.TestCase):
         (request_dir / "M1.pub").write_text("not a real PEM key")
         with self.assertRaises(SystemExit):
             founder.issue_certificate("M1", "2026-12-31", self.log)
+
+
+class FounderVaultSetupTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.data_dir = root / "data"
+        self.public_dir = root / "public"
+        for p in (patch.object(founder, "DATA_DIR", self.data_dir),
+                  patch.object(founder, "PUBLIC_DIR", self.public_dir)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.log = Mock(spec=logging.Logger)
+        founder.init_key(self.log)
+        self.founder_public = crypto_utils.load_public_key(
+            (self.public_dir / "founder.pub").read_text())
+        self.plaintext = b"club treasure: 1000 coins"
+        self.file_path = root / "treasury.txt"
+        self.file_path.write_bytes(self.plaintext)
+
+    def _share(self, name: str) -> dict:
+        return json.loads((self.data_dir / name / "share.json").read_text())
+
+    def test_setup_vault_publishes_a_verifiable_package_and_shares(self):
+        founder.setup_vault(str(self.file_path), 3, 5, self.log)
+
+        commitment_package = json.loads((self.public_dir / "vault" / "commitments.json")
+                                        .read_text())
+        vault_package = json.loads((self.public_dir / "vault" / "vault.json").read_text())
+        t, n, commitments = vault_opening.verify_commitment_package(
+            commitment_package, self.founder_public)
+        self.assertEqual((t, n), (3, 5))
+        c1, c2, file = vault_opening.verify_vault_package(vault_package, self.founder_public)
+
+        for i in range(1, 6):
+            share = self._share(f"M{i}")
+            self.assertEqual(share, {"group": GROUP, "name": f"M{i}", "index": i,
+                                     "share": share["share"]})
+            s_i = int(share["share"], 16)
+            self.assertTrue(sharing.verify_share(s_i, i, commitments, P, Q, G))
+
+    def test_setup_vault_is_one_shot(self):
+        founder.setup_vault(str(self.file_path), 3, 5, self.log)
+        before = (self.public_dir / "vault" / "commitments.json").read_text()
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.file_path), 3, 5, self.log)
+        self.assertEqual((self.public_dir / "vault" / "commitments.json").read_text(), before)
+        self.assertFalse((self.data_dir / "M1" / "share.json.1").exists())
+
+    def test_setup_vault_rejects_bad_threshold(self):
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.file_path), 6, 5, self.log)
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.file_path), 0, 5, self.log)
+        self.assertFalse((self.public_dir / "vault").exists())
+
+    def test_setup_vault_requires_the_founder_key_first(self):
+        (self.data_dir / "founder" / "signing.key.pem").unlink()
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.file_path), 3, 5, self.log)
+
+    def test_setup_vault_requires_a_readable_file(self):
+        with self.assertRaises(SystemExit):
+            founder.setup_vault(str(self.data_dir / "does-not-exist.txt"), 3, 5, self.log)
+
+    def test_vault_opens_end_to_end_with_the_real_server_side(self):
+        """Full interop check: founder's package and shares, opened through
+        Malak's merged VaultOpener with Lama's own vault.decrypt_file."""
+        founder.setup_vault(str(self.file_path), 3, 5, self.log)
+        public_vault = vault_opening.load_public_vault(
+            self.founder_public, self.public_dir / "vault")
+        opener = vault_opening.VaultOpener(public_vault, decrypt_file=None, output_path=None)
+
+        opening_id = opener.start("M1", 1)
+        results = []
+        for i in (1, 3, 5):
+            s_i = int(self._share(f"M{i}")["share"], 16)
+            d_i, proof = prove(i, s_i, public_vault.c1, list(public_vault.commitments))
+            results.append(opener.submit_share(f"M{i}", opening_id, d_i, proof))
+
+        self.assertEqual(results[-1]["status"], "opened")
+        self.assertEqual(results[-1]["sha256"], hashlib.sha256(self.plaintext).hexdigest())
 
 
 if __name__ == "__main__":
