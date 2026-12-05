@@ -31,7 +31,7 @@ from .group_params import P, valid_group_element
 _REQUEST_FIELDS = {"op", "seq", "body", "sig"}
 _NONCE_LIMIT = 1 << 128
 _MAX_REASON_CHARS = 200
-SUPPORTED_OPS = ("spend", "open_vault")
+SUPPORTED_OPS = ("spend", "open_vault", "share_complaint")
 
 
 class RequestRejected(Exception):
@@ -93,15 +93,15 @@ def validate_operation(op, body) -> None:
     """Raise RequestRejected("bad_request") unless op/body are supported."""
     if op not in SUPPORTED_OPS:
         raise RequestRejected("bad_request", f"unsupported operation {op!r}")
-    if op == "open_vault":
-        # M2: body names the vault ciphertext the member consents to open
-        # (vault_opening.ciphertext_id, 64 lowercase hex). The server also
-        # checks it equals its own vault_id before accepting.
+    if op in ("open_vault", "share_complaint"):
+        # M2: body names the vault ciphertext the member consents to open, or
+        # whose share it complains about (vault_opening.ciphertext_id, 64
+        # lowercase hex). The server also checks it equals its own vault_id.
         vault_id = body.get("vault_id") if isinstance(body, dict) else None
         if (set(body) if isinstance(body, dict) else None) != {"vault_id"} or not (
                 isinstance(vault_id, str) and len(vault_id) == 64
                 and all(ch in "0123456789abcdef" for ch in vault_id)):
-            raise RequestRejected("bad_request", "open_vault body must be {vault_id: 64 hex}")
+            raise RequestRejected("bad_request", f"{op} body must be {{vault_id: 64 hex}}")
         return
     if not isinstance(body, dict) or set(body) != {"amount", "reason"}:
         raise RequestRejected("bad_request", "spend body must have exactly amount and reason")

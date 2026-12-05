@@ -22,6 +22,11 @@ Flow on the server, one logged-in member connection at a time:
      exponent), recovers m = c_2 / D and decrypts the file. s is never
      formed; neither is any s_i.
 
+  A6 (bonus): request op=share_complaint
+                       a member whose g^(s_i) != h_i sends a signed complaint
+                       (also in the ledger). The server logs it and accepts no
+                       decryption share from that member for this vault.
+
 ``--weak no-proof`` (attack A5) skips step 3's proof check only: d_i must
 still be a valid group element, from a logged-in member, once per member.
 """
@@ -51,6 +56,8 @@ VAULT_PATH = VAULT_DIR / "vault.json"
 OPENED_PATH = DATA_DIR / "server" / "opened_vault.bin"
 
 OPEN_OP = "open_vault"
+COMPLAINT_OP = "share_complaint"
+VAULT_OPS = (OPEN_OP, COMPLAINT_OP)  # a tuple: "op" may be unhashable junk
 WEAK_MODES = {None, "no-proof"}
 _HEX = re.compile(r"0|[1-9a-f][0-9a-f]*")
 _ID = re.compile(r"[0-9a-f]{64}")
@@ -198,6 +205,9 @@ class VaultOpener:
         self.h = {i: verification_key(i, list(vault.commitments), P, Q)
                   for i in range(1, vault.n + 1)}
         self.opening = None
+        # Members whose signed complaint says their share does not match the
+        # commitments (A6). Their decryption shares are not accepted.
+        self.complaints = {}
 
     def _info(self, message, *args):
         if self.log is not None:
@@ -211,6 +221,16 @@ class VaultOpener:
         if index > self.vault.n:
             raise OpeningRejected("not_member", f"{name} holds no share when n={self.vault.n}")
         return index
+
+    def record_complaint(self, name: str, seq: int) -> int:
+        """Log a member's signed complaint (already verified and in the ledger)."""
+        i = self.member_index(name)
+        self.complaints[name] = seq
+        self._info("COMPLAINT from %s (i=%d, seq %d) for vault_id=%s: its share does not "
+                   "match the founder's commitments (g^s_i != h_i=%s). The founder dealt "
+                   "a bad share; %s is excluded from openings of this vault",
+                   name, i, seq, self.vault.vault_id[:8], _short(self.h[i]), name)
+        return i
 
     def summary(self) -> dict | None:
         if self.opening is None:
@@ -242,6 +262,9 @@ class VaultOpener:
         if opening_id != self.opening["id"]:
             raise OpeningRejected("wrong_opening", f"share is for opening {opening_id!r}")
         i = self.member_index(name)
+        if name in self.complaints:
+            raise OpeningRejected("complained",
+                                  f"{name} complained that its share is bad")
         if i in self.opening["shares"]:
             raise OpeningRejected("duplicate_share", f"{name} already gave a share")
         if name in self.opening["rejected"]:
@@ -370,6 +393,29 @@ def handle_open_request(session, message: dict, state, opener: VaultOpener) -> N
                                    "c1": format(opener.vault.c1, "x"), "t": opener.vault.t})
 
 
+def handle_complaint(session, message: dict, state, opener: VaultOpener) -> None:
+    """An M1 signed request with op "share_complaint" and body {"vault_id": ...}.
+
+    The member found g^(s_i) != h_i. Its signature and fresh seq make the
+    complaint attributable and non-replayable, and it lands in the ledger.
+    """
+    name = session.member_name
+    body = message.get("body")
+    if (not isinstance(body, dict) or set(body) != {"vault_id"}
+            or body["vault_id"] != opener.vault.vault_id):
+        _send_error(session, "bad_request", "complaint must name this vault's vault_id")
+        return
+    try:
+        opener.member_index(name)
+        state.accept_request(name, session.peer_public_key, message)
+    except (OpeningRejected, RequestRejected) as exc:
+        _send_error(session, exc.code, exc.reason)
+        return
+    opener.record_complaint(name, message["seq"])
+    channel.send_message(session, {"type": "complaint_recorded", "seq": message["seq"],
+                                   "vault_id": opener.vault.vault_id})
+
+
 def _parse_proof(value) -> dict | None:
     if not isinstance(value, dict) or set(value) != {"T1", "T2", "z"}:
         return None
@@ -412,7 +458,7 @@ VAULT_MESSAGE_TYPES = {"vault_info", "decryption_share"}
 
 
 def handle_vault_message(session, message: dict, state, opener: VaultOpener | None) -> None:
-    """Route vault_info, decryption_share and request(op=open_vault)."""
+    """Route vault_info, decryption_share and request(op=open_vault/share_complaint)."""
     if not session.logged_in:
         _send_error(session, "login_required")
         return
@@ -426,5 +472,7 @@ def handle_vault_message(session, message: dict, state, opener: VaultOpener | No
         handle_decryption_share(session, message, opener)
     elif kind == "request" and message.get("op") == OPEN_OP:
         handle_open_request(session, message, state, opener)
+    elif kind == "request" and message.get("op") == COMPLAINT_OP:
+        handle_complaint(session, message, state, opener)
     else:
         _send_error(session, "unexpected_message")

@@ -304,7 +304,75 @@ class HandlerTests(unittest.TestCase):
                          {"type": "error", "code": "bad_request"})
 
 
+    # --- A6: signed share complaint ---
+
+    def complaint(self, i, seq, vault_id=None):
+        body = {"vault_id": vault_id or self.vault.vault_id}
+        return {"type": "request", **sign_request(self.keys[i][0], GROUP, f"M{i}", seq,
+                                                  "share_complaint", body)}
+
+    def test_signed_complaint_is_logged_in_the_ledger(self):
+        log = logging.getLogger("complaint-test")
+        self.opener.log = log
+        with self.assertLogs(log, "INFO") as logs:
+            reply = self.handle(4, self.complaint(4, 1))
+        self.assertEqual(reply, {"type": "complaint_recorded", "seq": 1,
+                                 "vault_id": self.vault.vault_id})
+        entry = self.state.ledger()[-1]
+        self.assertEqual((entry["name"], entry["op"], entry["seq"]), ("M4", "share_complaint", 1))
+        self.assertEqual(entry["body"], {"vault_id": self.vault.vault_id})
+        self.assertIn("COMPLAINT from M4", "\n".join(logs.output))
+        self.assertEqual(self.opener.complaints, {"M4": 1})
+
+    def test_complaint_checks(self):
+        self.assertEqual(self.handle(4, self.complaint(4, 1), logged_in=False),
+                         {"type": "error", "code": "login_required"})
+        self.assertEqual(self.handle(4, self.complaint(4, 1, vault_id="a" * 64)),
+                         {"type": "error", "code": "bad_request"})
+        self.assertEqual(self.handle(4, self.complaint(3, 1)),      # M3's signature, M4's session
+                         {"type": "error", "code": "bad_signature"})
+        self.assertEqual(self.state.ledger(), [])
+        self.assertEqual(self.opener.complaints, {})
+        request = self.complaint(4, 1)
+        self.handle(4, request)
+        self.assertEqual(self.handle(4, request), {"type": "error", "code": "stale_sequence"})
+        self.assertEqual(len(self.state.ledger()), 1)
+
+    def test_complained_member_is_excluded_from_openings(self):
+        self.handle(4, self.complaint(4, 1))
+        opening_id = self.handle(1, self.open_request(1, 1))["opening_id"]
+        self.handle(1, self.share_message(1, opening_id))
+        self.assertEqual(self.handle(4, self.share_message(4, opening_id)),
+                         {"type": "error", "code": "complained"})
+        self.handle(2, self.share_message(2, opening_id))
+        result = self.handle(5, self.share_message(5, opening_id))
+        self.assertEqual((result["status"], result["members"]), ("opened", [1, 2, 5]))
+
+    def test_a6_bad_share_fails_the_proof_without_the_check(self):
+        """Weak side of A6: M4 skipped the share check and uses f(4)+1."""
+        opening_id = self.handle(1, self.open_request(1, 1))["opening_id"]
+        self.shares[4] = (self.shares[4] + 1) % Q
+        self.assertEqual(self.handle(4, self.share_message(4, opening_id)),
+                         {"type": "error", "code": "invalid_proof"})
+        self.assertEqual(self.opener.summary()["accepted"], [])
+
+
 class ServerRoutingTests(unittest.TestCase):
+    def test_complaint_request_is_routed_to_the_vault(self):
+        vault, _, _ = make_vault(3, 5)
+        slot = server.VaultSlot(None, loader=lambda _f: vault)
+        message = {"type": "request", "op": "share_complaint", "seq": 1,
+                   "body": {"vault_id": vault.vault_id}, "sig": "00"}
+        session = SimpleNamespace(closed=False, logged_in=True, member_name="M4")
+        inbox = [message, None]
+        with patch.object(server.login, "start_auth"), \
+                patch.object(server.channel, "receive_message", lambda _s: inbox.pop(0)), \
+                patch.object(server.vault_opening, "handle_vault_message") as routed, \
+                patch.object(server.requests, "handle_request_message") as spend:
+            server.session_handler(object(), vault=slot)(session)
+        routed.assert_called_once()
+        spend.assert_not_called()
+
     def test_vault_slot_loads_lazily(self):
         vault, _, _ = make_vault(3, 5)
         calls = []
@@ -333,6 +401,13 @@ class ServerRoutingTests(unittest.TestCase):
 
 class OpenVaultOperationTests(unittest.TestCase):
     """requests.validate_operation accepts op open_vault with exactly {vault_id: 64 hex}."""
+
+    def test_complaint_body_shape(self):
+        from treasury.requests import RequestRejected, validate_operation
+        validate_operation("share_complaint", {"vault_id": "ab" * 32})
+        for body in ({}, {"vault_id": "ab" * 31}, {"vault_id": "ab" * 32, "x": 1}):
+            with self.assertRaises(RequestRejected, msg=body):
+                validate_operation("share_complaint", body)
 
     def test_body_shape(self):
         from treasury.requests import RequestRejected, validate_operation
