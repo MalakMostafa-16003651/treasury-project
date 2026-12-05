@@ -375,6 +375,27 @@ create the identities as above, then follow the four steps.
 `python -m tools.demo_a6` shows the same four steps in one terminal with the
 real founder setup in a temporary directory.
 
+## M3 tally (server side, Malak)
+
+The server multiplies the accepted ballots of a closed vote into `(C1, C2)`.
+Any `t` members then decrypt only that total, exactly as they open the vault
+in M2, with proofs. The server finds `T` (yes votes) by trying `0..k` ballots,
+and the spending request passes iff `T >= 3`. The code is `treasury/tally.py`.
+Ballot format, vote workflow and messages are in `docs/M3_INTERFACES.md`.
+
+Until the ballot (Lama) and the vote workflow (Kiki) are merged, check the
+tally with the real founder setup and the real server-side code:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.demo_tally
+.\.venv\Scripts\python.exe -m tools.demo_tally --votes 0 1 0 1 0 --decrypt-with M2 M4 M5
+```
+
+The server log shows `tally for vote 1 frozen: 5 ballots ... no ballot is
+decrypted`, each share's two proof equations, and
+`TALLY for vote 1: ... T=3 yes, 2 no of 5 ballots; spending request PASSES`.
+No individual vote appears in the log.
+
 ## Wireshark captures — making each one
 
 On Windows install Npcap with loopback support and capture on the "Adapter for
