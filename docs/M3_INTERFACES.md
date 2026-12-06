@@ -144,3 +144,38 @@ Tally (any t members)
 * **Privacy limits.** The total itself is public. If every member votes the
   same way, or only one member votes, the total reveals the individual votes.
   That is inherent in publishing a tally.
+
+## 7. Vote lifecycle and member tally flow (Kiki, implemented)
+
+Section 1 is now implemented in `treasury/vote.py` and routed from
+`treasury/server.py`; the member tally flow is in `treasury/member.py`.
+
+* **`vote.VoteBox`** holds the one open vote and the last frozen tally. A spend
+  request opens a vote (`handle_spend_request`: ledger via M1 `accept_request`,
+  then `open_vote`, replying `request_result` with `vote_number`); a fresh
+  monotone number is never reused in a run. `handle_ballot` accepts one signed
+  ballot per member, checking the vote is open and current, `c1`/`c2` are
+  subgroup elements, and the signature over
+  `["ballot", GROUP, name, vote_number, c1_hex, c2_hex]` verifies under the
+  session's key. `handle_close_request` (signed `close_vote`, body
+  `{"vote_number"}`) and "all `n` voted" both close and freeze into a
+  `tally.Tally`. Errors: `vote_in_progress`, `no_vote`, `wrong_vote`,
+  `vote_closed`, `bad_request`, `bad_signature`, `duplicate_ballot`,
+  `not_member`.
+* **Server routing.** `server.VoteSlot` builds the `VoteBox` from the loaded
+  vault (sharing its complaint record for A6). A spend with **no vault loaded**
+  falls back to the plain M1 ledger (nothing to vote on yet); with a vault it
+  opens a vote. `close_vote` is added to `requests.SUPPORTED_OPS`.
+* **Member side (`member --tally`, `--close-vote`).** `--tally` reuses the M2
+  proof flow on the aggregate: it calls `tally.verify_tally_info` to recompute
+  `C1`, `C2` and `tally_id` from the listed ballots, then
+  `opening.make_decryption_share(s_i, i, C1, commitments)` and sends
+  `tally_share`. It fetches the founder commitments with the M2 `vault_info`
+  first. `--close-vote` sends the signed `close_vote` request for the open vote.
+* **A7 is not implemented** (A6 is the selected bonus); there is no
+  `unsigned-ballots` weak mode. Ordinary ballot tampering is still rejected by
+  the signature check, and that is tested.
+
+The ballot client `member --vote yes/no` (section 2) is Lama's and is still to
+be merged; until then the full workflow is exercised by `tests/test_m3_vote.py`
+and `python -m tools.demo_vote`.

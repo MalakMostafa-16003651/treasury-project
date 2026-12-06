@@ -4,7 +4,7 @@ An explicit --auth-only mode serves logins without the ledger or the vault.
 """
 import argparse
 
-from . import channel, login, requests, role_files, vault_opening
+from . import channel, login, requests, role_files, tally, vault_opening, vote
 from .auth_state import AuthOnlyState
 from .config import DATA_DIR, HOST, MEMBER_NAMES, SERVER_PORT, validate_group
 from .framing import ProtocolError
@@ -54,7 +54,29 @@ class VaultSlot:
         return self.opener
 
 
-def session_handler(state, *, auth_only=False, vault=None):
+class VoteSlot:
+    """Holds the M3 VoteBox, built from the loaded vault on first use (Kiki).
+
+    The vote lifecycle needs the vault key h and the member complaint record, so
+    it is created from the same VaultOpener the VaultSlot loads lazily.
+    """
+
+    def __init__(self, vault_slot, *, logger=None):
+        self.vault_slot = vault_slot
+        self.log = logger
+        self.box = None
+
+    def get(self):
+        if self.box is None:
+            opener = self.vault_slot.get()
+            if opener is None:
+                return None
+            self.box = vote.VoteBox(opener.vault, logger=self.log,
+                                    complaints=opener.complaints)
+        return self.box
+
+
+def session_handler(state, *, auth_only=False, vault=None, votes=None):
     def dispatch(session):
         login.start_auth(session, state)
         while not session.closed:
@@ -64,14 +86,25 @@ def session_handler(state, *, auth_only=False, vault=None):
             kind = message.get("type")
             if not isinstance(kind, str):
                 raise ProtocolError("Application message type must be text")
+            op = message.get("op") if kind == "request" else None
             if kind in _AUTH_TYPES:
                 login.handle_auth_message(session, message, state)
-            elif kind in vault_opening.VAULT_MESSAGE_TYPES or (
-                    kind == "request" and message.get("op") in vault_opening.VAULT_OPS):
+            elif kind in vault_opening.VAULT_MESSAGE_TYPES or op in vault_opening.VAULT_OPS:
                 if auth_only or vault is None:
                     channel.send_message(session, {"type": "error", "code": "requests_unavailable"})
                 else:
                     vault_opening.handle_vault_message(session, message, state, vault.get())
+            elif kind in vote.VOTE_MESSAGE_TYPES or kind in tally.TALLY_MESSAGE_TYPES \
+                    or op in vote.VOTE_OPS:
+                box = None if (auth_only or votes is None) else votes.get()
+                if box is not None:
+                    vote.handle_vote_message(session, message, state, box, box.tally)
+                elif op == vote.OPEN_OP and not auth_only:
+                    # No vault is set up yet, so there is nothing to vote on: a
+                    # spending request is just recorded, the Milestone 1 way.
+                    requests.handle_request_message(session, message, state)
+                else:
+                    channel.send_message(session, {"type": "error", "code": "requests_unavailable"})
             elif kind == "request":
                 if not session.logged_in:
                     channel.send_message(session, {"type": "error", "code": "login_required"})
@@ -127,10 +160,11 @@ def main():
             log.warning("explicit vault weakness selected: %s (decryption proofs are NOT checked)",
                         vault_weak)
         vault = None if args.auth_only else VaultSlot(founder, weak=vault_weak, logger=log)
+        votes = None if args.auth_only else VoteSlot(vault, logger=log)
         if vault is not None:
             vault.get()
-        serve_sessions(session_handler(state, auth_only=args.auth_only, vault=vault), private,
-                       certificate, founder, host=args.host, port=args.port,
+        serve_sessions(session_handler(state, auth_only=args.auth_only, vault=vault, votes=votes),
+                       private, certificate, founder, host=args.host, port=args.port,
                        expected_member=args.expect_member, weak=transport_weak, logger=log)
     except KeyboardInterrupt:
         log.info("server stopped")

@@ -1,4 +1,4 @@
-"""Member-owned setup, signed channel, both M1 login methods and M2 opening.
+"""Member-owned setup, signed channel, M1 login, M2 opening and M3 tally.
 
 Milestone 2 adds the member (consent) side of opening the vault: ``--open-vault``
 starts an opening with an M1 signed request and contributes this member's own
@@ -8,11 +8,16 @@ produce a verifiable decryption share (treasury.opening.make_decryption_share).
 ``--check-share`` runs only the share check g^(s_i) == h_i (right after the
 founder's setup); when it fails the member sends a signed complaint and refuses
 to take part. ``--weak no-share-check`` skips that check (bonus attack A6).
+
+Milestone 3 adds the vote side: ``--close-vote`` closes the open vote with a
+signed close_vote request, and ``--tally`` contributes this member's decryption
+share of the *aggregate* ballot (C_1, C_2), reusing the M2 proof flow, so three
+members open only the total and never a single ballot.
 """
 import argparse
 import re
 
-from . import channel, login, opening, requests, role_files, sharing, vault_opening
+from . import channel, login, opening, requests, role_files, sharing, tally, vault_opening
 from .config import GROUP, HOST, MEMBER_NAMES, SERVER_PORT, validate_group
 from .framing import ProtocolError
 from .group_params import G, P, Q, valid_group_element
@@ -255,8 +260,70 @@ def run_vault(session, args, private, founder, name, last_seq, log):
                  result.get("accepted"), result.get("t"))
 
 
+# --- Milestone 3: close a vote and contribute a tally decryption share ---
+
+def run_close_vote(session, args, private, name, last_seq, log):
+    """Close the open vote with an M1 signed close_vote request."""
+    channel.send_message(session, {"type": "vote_info"})
+    info = _reply(session, "vote_info")
+    number = info.get("vote_number")
+    if info.get("status") != "open" or not isinstance(number, int) or isinstance(number, bool):
+        raise ValueError("no open vote to close")
+    seq = _sequence(args, name, last_seq)
+    request = requests.sign_request(private, GROUP, name, seq, "close_vote",
+                                    {"vote_number": number})
+    channel.send_message(session, {"type": "request", **request})
+    closed = _reply(session, "vote_closed")
+    if closed.get("vote_number") != number:
+        raise ProtocolError("Malformed vote_closed reply")
+    role_files.save_next_sequence(name, seq + 1)
+    log.info("vote %d closed by %s (seq %d): %s ballot(s), tally %s", number, name, seq,
+             closed.get("ballots"), "frozen" if closed.get("tallied") else "empty")
+    return closed
+
+
+def run_tally(session, args, private, founder, name, log):
+    """Contribute this member's decryption share of the aggregate (C_1, C_2).
+
+    The member recomputes C_1, C_2 and tally_id from the ballots the server
+    lists (tally.verify_tally_info), so its share can only ever open this
+    aggregate, never a single ballot. It reuses the M2 proof on C_1.
+    """
+    vault = fetch_vault(session, founder, log)      # founder-verified commitments
+    index, share = role_files.load_share(name)
+    if index > vault["n"]:
+        raise ValueError(f"{name} holds no share for this vault (n={vault['n']})")
+    channel.send_message(session, {"type": "tally_info"})
+    try:
+        info = tally.verify_tally_info(_reply(session, "tally_info"))
+    except tally.TallyError as exc:
+        raise ProtocolError(f"tally_info did not verify: {exc}") from exc
+    if name not in info["ballots"]:
+        log.warning("%s's own ballot is not in the frozen set for vote %s", name,
+                    info["vote_number"])
+    d_i, proof = opening.make_decryption_share(share, index, info["C1"], vault["commitments"])
+    channel.send_message(session, {"type": "tally_share", "tally_id": info["tally_id"],
+                                   "d": format(d_i, "x"),
+                                   "proof": {key: format(value, "x") for key, value in proof.items()}})
+    result = _reply(session, "tally_result")
+    status = result.get("status")
+    if status == "tallied":
+        log.info("TALLY for vote %s: %s yes, %s no of %s ballots; request %s (needs T >= %s)",
+                 info["vote_number"], result.get("yes"), result.get("no"),
+                 result.get("ballots"), "PASSES" if result.get("passed") else "REJECTED",
+                 result.get("pass_threshold"))
+    elif status == "failed":
+        log.info("tally for vote %s FAILED: a ballot was outside {0,1}; no result given",
+                 info["vote_number"])
+    else:
+        log.info("tally share from %s accepted (%s of %s collected); more members must help",
+                 name, result.get("accepted"), result.get("t"))
+    return result
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Treasury member (M1 login/requests, M2 opening)")
+    parser = argparse.ArgumentParser(
+        description="Treasury member (M1 login/requests, M2 opening, M3 vote)")
     parser.add_argument("--name", choices=MEMBER_NAMES, default="M1")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--port", type=int, default=SERVER_PORT)
@@ -272,6 +339,10 @@ def main():
                       help="M2: contribute this member's share to the opening in progress")
     mode.add_argument("--check-share", action="store_true",
                       help="M2: check g^s_i == h_i after setup; send a signed complaint if not")
+    mode.add_argument("--close-vote", action="store_true", dest="close_vote",
+                      help="M3: close the open vote with a signed close_vote request")
+    mode.add_argument("--tally", action="store_true",
+                      help="M3: contribute this member's decryption share of the vote total")
     parser.add_argument("--cheat", action="store_true",
                         help="A5: send d_i * g instead of the honest share (cheating member)")
     parser.add_argument("--op", default="spend")
@@ -322,6 +393,12 @@ def main():
         if vault_mode:
             run_vault(session, args, private, founder, args.name, last_seq, log)
             return
+        if args.close_vote:
+            run_close_vote(session, args, private, args.name, last_seq, log)
+            return
+        if args.tally:
+            run_tally(session, args, private, founder, args.name, log)
+            return
         seq = args.seq if args.seq is not None else max(role_files.next_sequence(args.name), last_seq + 1)
         try:
             request = requests.sign_request(private, GROUP, args.name, seq, args.op,
@@ -333,7 +410,9 @@ def main():
         if result.get("ok") is not True or type(result.get("seq")) is not int or result["seq"] != seq:
             raise ProtocolError("Malformed request acceptance")
         role_files.save_next_sequence(args.name, seq + 1)
-        log.info("request seq=%d accepted", seq)
+        opened = result.get("vote_number")
+        log.info("request seq=%d accepted%s", seq,
+                 f"; vote {opened} opened for this spending request" if opened else "")
     except (OSError, ValueError, ProtocolError) as exc:
         parser.exit(1, f"Member error: {exc}\n")
     finally:
