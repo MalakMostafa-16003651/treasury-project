@@ -5,21 +5,20 @@ Runs the whole Milestone 3 workflow in one process on Lama's real founder setup
 five members cast signed ballots, the vote closes, and three members open only
 the total with the M2 proof. It drives the real server lifecycle
 (treasury.vote.VoteBox), the real tally (treasury.tally) and Kiki's real
-decryption shares (treasury.opening.make_decryption_share); only the ballot
-encryptor stands in for Lama's voting client. The server log is printed, so you
-can show the correct total and that no individual vote ever appears in it.
+decryption shares (treasury.opening.make_decryption_share) and Lama's real
+ballot encryption (treasury.voting.encrypt_vote). The server log is printed, so
+you can show the correct total and that no individual vote ever appears in it.
 
     python -m tools.demo_vote                      # votes 1 0 1 0 1 (3 yes: passes)
     python -m tools.demo_vote --votes 0 1 0 0 0    # 1 yes: rejected
     python -m tools.demo_vote --close-after 3      # close early, tally 3 ballots
 
 The live multi-terminal version (server + members in separate terminals) is in
-docs/M3_VOTE_SCRIPT.md and the README; it needs Lama's member voting client.
+docs/M3_VOTE_SCRIPT.md and the README.
 """
 import argparse
 import logging
 from pathlib import Path
-import secrets
 import sys
 from types import SimpleNamespace
 
@@ -47,9 +46,8 @@ def server_logger():
 
 
 def encrypt_vote(h, v):
-    """Stand-in for Lama's ballot: fresh r, (g^r, g^v * h^r). v and r stay local."""
-    r = secrets.randbelow(Q - 1) + 1
-    return pow(G, r, P), (pow(G, v, P) * pow(h, r, P)) % P
+    """Lama's ballot encryption: fresh r, (g^r, g^v * h^r). v and r stay local."""
+    return voting.encrypt_vote(v, h, P, Q, G)
 
 
 def main():

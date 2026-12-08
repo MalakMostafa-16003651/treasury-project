@@ -198,6 +198,13 @@ class TallyShareTests(unittest.TestCase):
             e.give(5)
         self.assertEqual(caught.exception.code, "tally_closed")
 
+    def test_ballots_only_from_members_of_this_vault(self):
+        vault, _, _ = make_vault(2, 4)
+        ballots = {f"M{i}": encrypt_vote(vault.commitments[0], 1) for i in (1, 2, 5)}
+        with self.assertRaises(OpeningRejected) as caught:
+            Tally(1, ballots, vault)
+        self.assertEqual(caught.exception.code, "not_member")
+
     def test_ballot_set_is_frozen(self):
         e = Election(votes_from([1, 1, 1, 0, 0]))
         e.ballots["M5"] = encrypt_vote(e.h, 1)                # changing the caller's dict later

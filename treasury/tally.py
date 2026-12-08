@@ -153,7 +153,7 @@ class Tally:
         if not isinstance(ballots, dict):
             raise TallyError("ballots must map member name to (c1, c2)")
         for name in ballots:
-            member_index(name, len(MEMBER_NAMES))   # a real member name
+            member_index(name, vault.n)   # only members 1..n of this vault vote
         self.vote_number = vote_number
         self.ballots = {name: tuple(ballots[name]) for name in sorted(ballots)}
         self.C1, self.C2 = aggregate_ballots(self.ballots.values())

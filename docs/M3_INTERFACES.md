@@ -1,9 +1,9 @@
 # M3 interfaces: votes, ballots, aggregate and tally
 
 Malak's server side (`treasury/tally.py`) is implemented against the formats
-below. Sections 1–3 are a **proposal for team agreement**. Lama owns the ballot
-(section 2) and Kiki owns the vote workflow and routing (sections 1 and 3).
-Change this document and the code together, as in M2.
+below. Sections 1–3 started as a proposal and are now implemented and merged:
+Lama owns the ballot (section 2) and Kiki owns the vote workflow and routing
+(sections 1, 3 and 7). Change this document and the code together, as in M2.
 
 The same rules as M1/M2 apply:
 - large integers are minimal lowercase hex strings on the wire;
@@ -12,7 +12,7 @@ The same rules as M1/M2 apply:
 - the server takes the member's name from the authenticated session, never
   from a message.
 
-## 1. Vote lifecycle (Kiki, proposal)
+## 1. Vote lifecycle (Kiki, implemented — see section 7)
 
 | Member sends | Server answers |
 |---|---|
@@ -27,7 +27,7 @@ The same rules as M1/M2 apply:
 * On close the workflow freezes the tally (section 3) and keeps it as the
   current tally.
 
-## 2. Ballot (Lama, proposal)
+## 2. Ballot (Lama, implemented)
 
 ```json
 {"type": "ballot", "vote_number": 1, "c1": "<g^r>", "c2": "<g^v * h^r>", "sig": "<ECDSA hex>"}
@@ -178,6 +178,10 @@ Section 1 is now implemented in `treasury/vote.py` and routed from
 
 The ballot client `member --vote yes/no` (section 2) is implemented in
 `treasury/voting.py` and `treasury/member.py::run_ballot`, tested end-to-end
-against the real `treasury.vote.VoteBox` in `tests/test_voting.py`. The
-earlier stand-ins in `tests/test_m3_vote.py` and `python -m tools.demo_vote`
-still exercise the same workflow and remain valid.
+against the real `treasury.vote.VoteBox` in `tests/test_voting.py`.
+`tests/test_m3_vote.py`, `python -m tools.demo_vote` and `python -m
+tools.demo_tally` now use that same `voting.encrypt_vote`.
+
+* **Voters are members 1..n of the vault.** With a 2-of-4 vault, M5's ballot is
+  refused (`not_member`) by both `VoteBox.submit_ballot` and `tally.Tally`, and
+  the vote closes automatically when all `n` members have voted.
