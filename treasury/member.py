@@ -9,15 +9,18 @@ produce a verifiable decryption share (treasury.opening.make_decryption_share).
 founder's setup); when it fails the member sends a signed complaint and refuses
 to take part. ``--weak no-share-check`` skips that check (bonus attack A6).
 
-Milestone 3 adds the vote side: ``--close-vote`` closes the open vote with a
-signed close_vote request, and ``--tally`` contributes this member's decryption
-share of the *aggregate* ballot (C_1, C_2), reusing the M2 proof flow, so three
-members open only the total and never a single ballot.
+Milestone 3 adds the vote side: ``--vote yes/no`` casts this member's one
+signed, encrypted ballot (treasury.voting) for the open vote; ``--close-vote``
+closes the open vote with a signed close_vote request, and ``--tally``
+contributes this member's decryption share of the *aggregate* ballot
+(C_1, C_2), reusing the M2 proof flow, so three members open only the total
+and never a single ballot.
 """
 import argparse
 import re
 
-from . import channel, login, opening, requests, role_files, sharing, tally, vault_opening
+from . import (channel, crypto_utils, login, opening, requests, role_files, sharing, tally,
+              vault_opening, voting)
 from .config import GROUP, HOST, MEMBER_NAMES, SERVER_PORT, validate_group
 from .framing import ProtocolError
 from .group_params import G, P, Q, valid_group_element
@@ -260,7 +263,39 @@ def run_vault(session, args, private, founder, name, last_seq, log):
                  result.get("accepted"), result.get("t"))
 
 
-# --- Milestone 3: close a vote and contribute a tally decryption share ---
+# --- Milestone 3: cast a ballot, close a vote, contribute a tally share ---
+
+def run_ballot(session, args, private, founder, name, log):
+    """Cast this member's one signed, encrypted ballot for the open vote.
+
+    Not an M1 signed request (no sequence number): the ballot has its own
+    message type and its own signature over
+    ["ballot", GROUP, name, vote_number, c1_hex, c2_hex]
+    (treasury.voting.ballot_transcript), per docs/M3_INTERFACES.md section 2.
+    v and the fresh ElGamal randomness r never leave this function.
+    """
+    channel.send_message(session, {"type": "vote_info"})
+    info = _reply(session, "vote_info")
+    number = info.get("vote_number")
+    if info.get("status") != "open" or not isinstance(number, int) or isinstance(number, bool):
+        raise ValueError("no open vote to cast a ballot for")
+    vault = fetch_vault(session, founder, log)
+    h = vault["commitments"][0]
+    v = 1 if args.vote == "yes" else 0
+    c1, c2 = voting.encrypt_vote(v, h, P, Q, G)
+    c1_hex, c2_hex = format(c1, "x"), format(c2, "x")
+    sig = crypto_utils.sign_json(private, voting.ballot_transcript(
+        GROUP, name, number, c1_hex, c2_hex))
+    del v, c1, c2
+    channel.send_message(session, {"type": "ballot", "vote_number": number,
+                                   "c1": c1_hex, "c2": c2_hex, "sig": sig})
+    result = _reply(session, "ballot_result")
+    if result.get("ok") is not True or result.get("vote_number") != number:
+        raise ProtocolError("Malformed ballot_result reply")
+    log.info("ballot cast by %s for vote %d (c1=%s c2=%s); the vote itself is never logged",
+             name, number, c1_hex[:8], c2_hex[:8])
+    return result
+
 
 def run_close_vote(session, args, private, name, last_seq, log):
     """Close the open vote with an M1 signed close_vote request."""
@@ -339,6 +374,8 @@ def main():
                       help="M2: contribute this member's share to the opening in progress")
     mode.add_argument("--check-share", action="store_true",
                       help="M2: check g^s_i == h_i after setup; send a signed complaint if not")
+    mode.add_argument("--vote", choices=["yes", "no"],
+                      help="M3: cast this member's one signed, encrypted ballot for the open vote")
     mode.add_argument("--close-vote", action="store_true", dest="close_vote",
                       help="M3: close the open vote with a signed close_vote request")
     mode.add_argument("--tally", action="store_true",
@@ -392,6 +429,9 @@ def main():
             return
         if vault_mode:
             run_vault(session, args, private, founder, args.name, last_seq, log)
+            return
+        if args.vote is not None:
+            run_ballot(session, args, private, founder, args.name, log)
             return
         if args.close_vote:
             run_close_vote(session, args, private, args.name, last_seq, log)
