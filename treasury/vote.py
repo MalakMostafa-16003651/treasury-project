@@ -177,16 +177,27 @@ def handle_ballot(session, message: dict, box: VoteBox) -> None:
 def handle_spend_request(session, message: dict, state, box: VoteBox) -> None:
     """An M1 signed spend request: ledger it, then open a vote on it."""
     name = session.member_name
+    logger = getattr(session, "_logger", None)
+    seq, sig = message.get("seq"), message.get("sig")
+    sig_prefix = sig[:8] if isinstance(sig, str) else "-"
+    previous = state.last_sequence(name)
     try:
         box.check_can_open()                       # refuse before touching the ledger
         state.accept_request(name, session.peer_public_key, message)
     except (OpeningRejected, RequestRejected) as exc:
-        logger = getattr(session, "_logger", None)
+        # Same values as the M1 request log, so a changed or replayed request
+        # shows its seq and signature next to the decision.
         if logger is not None:
-            logger.info("spend request from %s: rejected (%s)", name, exc.code)
+            logger.info("request %s seq %s spend: sig=%s last_seq=%d; %s, rejected (%s)",
+                        name, seq, sig_prefix, previous, exc.reason or exc.code, exc.code)
         channel.send_message(session, {"type": "error", "code": exc.code})
         return
-    number = box.open_vote(name, message["body"], message["seq"])
+    body = message["body"]
+    if logger is not None:
+        logger.info("request %s seq %d spend %d (%s): sig=%s signature OK, seq %d > %d, "
+                    "added to ledger (%d entries)", name, seq, body["amount"], body["reason"],
+                    sig_prefix, seq, previous, len(state.ledger()))
+    number = box.open_vote(name, body, seq)
     channel.send_message(session, {"type": "request_result", "ok": True,
                                    "seq": message["seq"], "vote_number": number})
 

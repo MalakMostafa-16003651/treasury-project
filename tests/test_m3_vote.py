@@ -272,6 +272,31 @@ class TallyTests(unittest.TestCase):
         self.assertIsNone(h.box.tally.result)      # still needs the third
 
 
+class SpendRequestLogTests(unittest.TestCase):
+    """A spend request that opens a vote is logged with the M1 request values."""
+
+    def test_accepted_and_changed_requests_show_seq_and_signature(self):
+        h = Harness(self)
+        log = logging.getLogger("m3-spend-log-test")
+        log.handlers.clear()
+        log.propagate = False
+        key, pub = h.keys["M1"]
+        body = {"amount": 50, "reason": "pizza"}
+        sig = crypto_utils.sign_json(key, ["request", GROUP, "M1", 1, "spend", body])
+        changed = {"type": "request", "op": "spend", "seq": 1,
+                   "body": {"amount": 51, "reason": "pizza"}, "sig": sig}
+        session = SimpleNamespace(member_name="M1", peer_public_key=pub, logged_in=True,
+                                  _logger=log)
+        with self.assertLogs(log, "INFO") as logs:
+            vote.handle_spend_request(session, changed, h.state, h.box)
+            vote.handle_spend_request(session, {**changed, "body": body}, h.state, h.box)
+        self.assertIn(f"request M1 seq 1 spend: sig={sig[:8]} last_seq=0;", logs.output[0])
+        self.assertIn("rejected (bad_signature)", logs.output[0])
+        self.assertIn(f"request M1 seq 1 spend 50 (pizza): sig={sig[:8]} signature OK, "
+                      "seq 1 > 0, added to ledger", logs.output[1])
+        self.assertEqual(h.box.vote["number"], 1)
+
+
 class NoClearVoteInLogsTests(unittest.TestCase):
     def test_server_log_never_shows_a_vote(self):
         h = Harness(self)
