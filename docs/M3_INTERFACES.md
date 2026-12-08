@@ -176,6 +176,8 @@ Section 1 is now implemented in `treasury/vote.py` and routed from
   `unsigned-ballots` weak mode. Ordinary ballot tampering is still rejected by
   the signature check, and that is tested.
 
-The ballot client `member --vote yes/no` (section 2) is Lama's and is still to
-be merged; until then the full workflow is exercised by `tests/test_m3_vote.py`
-and `python -m tools.demo_vote`.
+The ballot client `member --vote yes/no` (section 2) is implemented in
+`treasury/voting.py` and `treasury/member.py::run_ballot`, tested end-to-end
+against the real `treasury.vote.VoteBox` in `tests/test_voting.py`. The
+earlier stand-ins in `tests/test_m3_vote.py` and `python -m tools.demo_vote`
+still exercise the same workflow and remain valid.

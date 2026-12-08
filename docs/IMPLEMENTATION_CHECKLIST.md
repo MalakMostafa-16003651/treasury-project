@@ -31,7 +31,7 @@
 
 ## Milestone 3 — private spending vote
 - [ ] Signed spending request and unique vote number.
-- [ ] Encrypted yes/no ballot and ballot signature.
+- [x] Encrypted yes/no ballot and ballot signature.
 - [x] Aggregate ciphertext without exposing individual votes (`treasury/tally.py`; wiring into the vote workflow pending).
 - [x] Threshold decryption of the aggregate and recovery of total yes votes (pass iff T >= 3; `python -m tools.demo_tally`).
 - [ ] Optional bonus A7: implement `--weak unsigned-ballots`.
