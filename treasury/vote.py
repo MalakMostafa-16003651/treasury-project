@@ -85,7 +85,9 @@ class VoteBox:
             raise OpeningRejected("vote_closed", f"vote {self.vote['number']} is closed")
         if vote_number != self.vote["number"]:
             raise OpeningRejected("wrong_vote", f"ballot is for vote {vote_number!r}")
-        member_index(name, len(MEMBER_NAMES))  # a real member (raises not_member)
+        # Only members 1..n of this vault vote: with a 2-of-4 vault M5 is not a
+        # member, so its ballot must not count (raises not_member).
+        member_index(name, self.vault.n)
         if not (valid_group_element(c1) and valid_group_element(c2)):
             raise OpeningRejected("bad_request", "ballot c1/c2 is not a subgroup element")
         transcript = voting.ballot_transcript(GROUP, name, vote_number, c1_hex, c2_hex)

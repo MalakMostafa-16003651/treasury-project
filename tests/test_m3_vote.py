@@ -4,13 +4,12 @@ A member's signed spend request opens a vote; members cast signed ballots; the
 vote closes (all voted, or a signed close_vote); the frozen aggregate is tallied
 by three members. The server vote lifecycle (treasury.vote), the tally
 (treasury.tally) and Kiki's member tally flow (treasury.member.run_tally /
-run_close_vote) all run for real over an in-process wire. Only two things are
-doubles, as in Malak's tests: Lama's founder setup / ballot encryptor
-(m2_fixtures and a local encrypt_vote) and the socket.
+run_close_vote) and Lama's ballot encryption (treasury.voting.encrypt_vote) all
+run for real over an in-process wire. Only two things are doubles: the founder
+setup (m2_fixtures) and the socket.
 """
 import logging
 from pathlib import Path
-import secrets
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -27,9 +26,8 @@ from treasury.requests import ServerState
 
 
 def encrypt_vote(h, v):
-    """Stand-in for Lama's ballot: fresh r, (g^r, g^v * h^r). v and r stay local."""
-    r = secrets.randbelow(Q - 1) + 1
-    return pow(G, r, P), (pow(G, v, P) * pow(h, r, P)) % P
+    """Lama's real ballot encryption: fresh r, (g^r, g^v * h^r)."""
+    return voting.encrypt_vote(v, h, P, Q, G)
 
 
 class Harness:
@@ -201,7 +199,23 @@ class BallotAcceptanceTests(unittest.TestCase):
         self.assertEqual(forged, {"type": "error", "code": "bad_signature"})
 
 
+    def test_only_members_of_this_vault_vote(self):
+        h = Harness(self, t=2, n=4)               # a 2-of-4 vault: M5 is not a member
+        h.spend("M1")
+        self.assertEqual(h.ballot("M5", 1), {"type": "error", "code": "not_member"})
+        for name in ("M1", "M2", "M3", "M4"):
+            self.assertEqual(h.ballot(name, 1)["type"], "ballot_result")
+        self.assertEqual(sorted(h.box.tally.ballots), ["M1", "M2", "M3", "M4"])
+
+
 class TallyTests(unittest.TestCase):
+    def test_other_threshold_two_of_four(self):
+        h = Harness(self, t=2, n=4)
+        h.run_vote([1, 0, 1, 1])
+        result = h.tally_with(["M2", "M4"])
+        self.assertEqual((result["status"], result["yes"], result["ballots"], result["passed"]),
+                         ("tallied", 3, 4, True))
+
     def test_five_members_vote_and_the_total_is_correct(self):
         for votes, yes in (([1, 0, 1, 0, 1], 3), ([0, 0, 0, 0, 0], 0), ([1, 1, 1, 1, 1], 5)):
             with self.subTest(votes=votes):
