@@ -18,10 +18,10 @@ Milestone 3 (private spending vote) adds the homomorphic ElGamal tally: a
 member's signed spending request opens a vote, each member casts a signed
 encrypted ballot, and on close the server multiplies the ballots and lets any
 three members decrypt only the aggregate with the M2 proof to recover the yes
-count. The tally interfaces and server aggregation (Malak) and the vote
-lifecycle, routing and member tally flow (Kenzy) are implemented and tested;
-the member voting client `member --vote` (Lama) is still to be merged, so the
-full flow is exercised by `tests/test_m3_vote.py` and `python -m tools.demo_vote`.
+count. The tally and server aggregation (Malak), the encrypted signed ballot
+and `member --vote` (Lama), and the vote lifecycle, routing and member tally
+flow (Kenzy) are implemented, tested and run live end to end. The M3 design
+sheet part is `docs/DESIGN_SHEET_M3.md`.
 Milestone 3 has no mandatory attack and the team's one counted bonus is A6
 (M2), so A7 is not implemented. See "M3 tally (server side, Malak)" and "M3
 vote workflow and member tally (Kiki)" below, `docs/M3_INTERFACES.md` and
@@ -42,6 +42,26 @@ python -m venv .venv
 
 Use the virtual environment interpreter for the commands below too. On
 macOS/Linux its path is `.venv/bin/python`.
+
+## Fresh start (live evaluation step 1)
+
+The evaluation starts by deleting all old keys and files. Everything a run
+creates (keys, certificates, login secrets, shares, the vault, the server state
+and the logs) is under `runtime/`, so stop every program and delete that one
+folder:
+
+```powershell
+Remove-Item -Recurse -Force runtime
+```
+
+On macOS/Linux: `rm -rf runtime`. Then run the identity setup below, the
+founder's vault setup (M2) and start the server. Setup is one-shot by design:
+the founder refuses to overwrite an existing vault, so a new vault (for
+example 2-of-4 instead of 3-of-5) also starts from a fresh `runtime/`:
+
+```powershell
+.\.venv\Scripts\python.exe -m treasury.founder --setup-vault --file treasury.txt --t 2 --n 4
+```
 
 ## First-time identity setup
 
@@ -396,7 +416,8 @@ in M2, with proofs. The server finds `T` (yes votes) by trying `0..k` ballots,
 and the spending request passes iff `T >= 3`. The code is `treasury/tally.py`.
 Ballot format, vote workflow and messages are in `docs/M3_INTERFACES.md`.
 
-To check the tally on its own with the real founder setup and server-side code:
+To check the tally on its own with the real founder setup, Lama's ballot
+encryption and the real server-side code:
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools.demo_tally
@@ -427,7 +448,7 @@ into the tally above. Then three members open only the total.
 ```
 
 `--close-vote` and `--tally` are Kiki's part; `--vote yes/no` (the ballot
-client) is Lama's and is still to be merged. `--tally` recomputes the aggregate
+client) is Lama's. `--tally` recomputes the aggregate
 from the ballots the server lists and sends `d_i = C1^(s_i)` with the M2 proof,
 so a share opens only the total. The four-step script, the integrated demo and
 the "no vote in the clear" check are in `docs/M3_VOTE_SCRIPT.md`:
@@ -514,5 +535,5 @@ come from the verified Session, never an application claim.
 Reference captures are in `captures/` (each with its run logs; see
 `captures/CAPTURES_README.md`), and `sudo python3 tools/capture_m1.py . <out_dir>`
 regenerates them on Linux as `.pcapng` files. See "Wireshark captures" above for how to make each one. The design
-sheets are `docs/DESIGN_SHEET_M1.md` and `docs/DESIGN_SHEET_M2.md`; the screen recordings remain submission work. Review any
+sheets are `docs/DESIGN_SHEET_M1.md`, `docs/DESIGN_SHEET_M2.md` and `docs/DESIGN_SHEET_M3.md`; the screen recordings remain submission work. Review any
 capture/log evidence before publishing it.

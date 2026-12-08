@@ -1,11 +1,11 @@
 """Guided M3 tally check (Malak): five members vote, three open only the total.
 
 Runs Lama's real founder setup in a temporary directory (tools.m2_setup),
-encrypts five ballots with a local stand-in for Lama's ballot function (the
-handout formula c1 = g^r, c2 = g^v * h^r), and tallies them with the real
-server side (treasury.tally) and Kiki's real decryption shares. It prints the
-server log, so you can show the correct total and that no vote appears in the
-clear. Until the vote workflow is merged, this is how to check the tally.
+encrypts five ballots with Lama's real treasury.voting.encrypt_vote, and
+tallies them with the real server side (treasury.tally) and Kiki's real
+decryption shares. It prints the server log, so you can show the correct total
+and that no vote appears in the clear. The whole workflow (request, signed
+ballots, close) is tools.demo_vote and the live commands in the README.
 
     python -m tools.demo_tally                 # votes 1 0 1 0 1 (3 yes: passes)
     python -m tools.demo_tally --votes 0 1 0 1 0
@@ -14,7 +14,6 @@ clear. Until the vote workflow is merged, this is how to check the tally.
 import argparse
 import logging
 from pathlib import Path
-import secrets
 import sys
 
 REPO = Path(__file__).resolve().parents[1]
@@ -26,6 +25,7 @@ from treasury.config import MEMBER_NAMES  # noqa: E402
 from treasury.group_params import G, P, Q  # noqa: E402
 from treasury.opening import make_decryption_share  # noqa: E402
 from treasury.tally import Tally, verify_tally_info  # noqa: E402
+from treasury.voting import encrypt_vote as lama_encrypt_vote  # noqa: E402
 
 
 def server_logger():
@@ -40,9 +40,8 @@ def server_logger():
 
 
 def encrypt_vote(h, v):
-    """Stand-in for Lama's ballot: fresh r, (g^r, g^v * h^r). v and r stay here."""
-    r = secrets.randbelow(Q - 1) + 1
-    return pow(G, r, P), (pow(G, v, P) * pow(h, r, P)) % P
+    """Lama's ballot encryption: fresh r, (g^r, g^v * h^r). v and r stay here."""
+    return lama_encrypt_vote(v, h, P, Q, G)
 
 
 def main():

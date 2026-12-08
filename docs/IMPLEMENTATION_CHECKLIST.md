@@ -30,11 +30,12 @@
 - [ ] Screen-record A5 and A6 (each at most three minutes).
 
 ## Milestone 3 — private spending vote
-- [ ] Signed spending request and unique vote number.
+- [x] Signed spending request and unique vote number (`treasury/vote.py`).
 - [x] Encrypted yes/no ballot and ballot signature.
-- [x] Aggregate ciphertext without exposing individual votes (`treasury/tally.py`; wiring into the vote workflow pending).
+- [x] Aggregate ciphertext without exposing individual votes (`treasury/tally.py`, routed by `treasury/vote.py`).
 - [x] Threshold decryption of the aggregate and recovery of total yes votes (pass iff T >= 3; `python -m tools.demo_tally`).
-- [ ] Optional bonus A7: implement `--weak unsigned-ballots`.
+- [x] Optional bonus A7: not selected (A6 is the team's one bonus); ballot tampering is still rejected by the signature.
+- [x] M3 design sheet part: `docs/DESIGN_SHEET_M3.md`.
 
 ## Evaluation and submission
 - [ ] Write test cases for normal behavior, invalid inputs and replay attempts.

@@ -5,8 +5,8 @@ Milestone 3 has **no mandatory attack** and the team's selected bonus is A6
 covers the two "show live" cases from the handout and the ordinary
 ballot-tampering rejection the plan asks us to show anyway.
 
-> One-command walk-through (real server lifecycle + real tally on Lama's real
-> founder setup; a local stand-in for Lama's ballot encryptor):
+> One-command walk-through (real server lifecycle, real tally and Lama's real
+> ballot encryption on the real founder setup):
 >
 > ```
 > python -m tools.demo_vote                    # votes 1 0 1 0 1 -> 3 yes, passes
